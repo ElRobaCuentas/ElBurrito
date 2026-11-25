@@ -1,0 +1,108 @@
+{
+  "rules": {
+    "usuarios": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "comentarios": {
+      ".read": false,
+      ".write": false,
+      "$comentarioId": {
+        ".write": "auth != null && !data.exists() && newData.exists() && newData.child('uid').isString() && newData.child('uid').val() === auth.uid",
+        ".validate": "newData.hasChildren(['uid', 'rating']) && newData.child('uid').isString() && newData.child('uid').val() === auth.uid && newData.child('rating').isNumber() && (newData.child('rating').val() === 1 || newData.child('rating').val() === 2 || newData.child('rating').val() === 3 || newData.child('rating').val() === 4 || newData.child('rating').val() === 5) && (!newData.child('username').exists() || newData.child('username').isString()) && (!newData.child('mensaje').exists() || newData.child('mensaje').isString()) && (!newData.child('email').exists() || newData.child('email').isString()) && (!newData.child('timestamp').exists() || (newData.child('timestamp').isNumber() && newData.child('timestamp').val() > 0))"
+      }
+    },
+    "administradores": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists()"
+    },
+    "asignaciones": {
+      ".read": "auth != null && (root.child('administradores').child(auth.uid).exists() || (!root.child('pilotos').child(auth.uid).exists() && root.child('choferes_uids').child(auth.uid).isString() && query.orderByChild === 'choferId' && query.equalTo === root.child('choferes_uids').child(auth.uid).val()))",
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      ".indexOn": ["choferId"]
+    },
+    "ubicacion_buses": {
+      ".read": true,
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      "$busId": {
+        ".write": "auth != null && ((root.child('pilotos').child(auth.uid).val() === true && root.child('buses').child($busId).exists()) || (!root.child('pilotos').child(auth.uid).exists() && root.child('choferes_uids').child(auth.uid).exists() && root.child('buses').child($busId).child('publicacionPiloto/modo').val() === 'legado' && !root.child('buses').child($busId).child('publicacionPiloto/uid').exists()))"
+      }
+    },
+    "choferes": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      "$dni": {
+        ".read": "auth != null && !root.child('pilotos').child(auth.uid).exists() && root.child('choferes_uids').child(auth.uid).val() === $dni"
+      }
+    },
+    "choferes_uids": {
+      ".read": false,
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists()"
+    },
+    "buses": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      "$busId": {
+        ".write": "auth != null && root.child('administradores').child(auth.uid).exists() && (newData.exists() || root.child('busOperativo').val() !== $busId)",
+        "publicacionPiloto": {
+          ".validate": "newData.hasChildren(['modo']) && (newData.child('modo').val() === 'tecnico' || (newData.child('modo').val() === 'legado' && !newData.child('uid').exists()))",
+          "modo": { ".validate": "newData.val() === 'legado' || newData.val() === 'tecnico'" },
+          "uid": { ".validate": "newData.isString() && newData.val().length > 0" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+    "pilotos": {
+      ".read": false,
+      ".write": false
+    },
+    "busOperativo": {
+      ".read": "auth != null && (root.child('administradores').child(auth.uid).exists() || root.child('pilotos').child(auth.uid).val() === true)",
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists() && newData.isString()",
+      ".validate": "newData.val().matches(/^[^ .#$\\[\\]\\/]+$/) && root.child('buses').child(newData.val()).exists() && newData.parent().child('buses').child(newData.val()).exists()"
+    },
+    "directorioPiloto": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      ".validate": "newData.hasChildren()",
+      "$busId": {
+        ".validate": "newData.hasChildren()",
+        "$fechaLima": {
+          ".validate": "$fechaLima.matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && newData.hasChildren()",
+          "$asignacionId": {
+            ".validate": "newData.hasChildren(['nombreVisible'])",
+            "nombreVisible": { ".validate": "newData.isString() && newData.val().length > 0" },
+            "$other": { ".validate": false }
+          }
+        }
+      }
+    },
+    "programacionMensual": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      "$mes": {
+        ".write": "auth != null && root.child('administradores').child(auth.uid).exists() && $mes.matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/)",
+        ".validate": "newData.hasChildren(['busPrevistoId'])",
+        "busPrevistoId": { ".validate": "newData.isString() && newData.val().matches(/^[^ .#$\\[\\]\\/]+$/)" },
+        "conductores": {
+          ".validate": "newData.hasChildren()",
+          "$choferId": { ".validate": "newData.val() === true" }
+        },
+        "$other": { ".validate": false }
+      }
+    },
+    "directorioMensualPiloto": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      "$mes": {
+        ".read": "auth != null && $mes.matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/) && root.child('pilotos').child(auth.uid).val() === true",
+        ".write": "auth != null && root.child('administradores').child(auth.uid).exists() && $mes.matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/)",
+        ".validate": "newData.hasChildren() && newData.getPriority() === null",
+        "$idOpaco": {
+          ".validate": "newData.hasChildren(['nombreVisible']) && newData.getPriority() === null",
+          "nombreVisible": { ".validate": "newData.isString() && newData.val().matches(/[^ ]/) && newData.getPriority() === null" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}

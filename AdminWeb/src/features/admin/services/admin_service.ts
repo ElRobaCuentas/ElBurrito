@@ -57,6 +57,7 @@ export interface Administrador {
 
 const CHOFERES_PATH = '/choferes';
 const BUSES_PATH = '/buses';
+const OPERATING_BUS_PATH = '/busOperativo';
 const ASIGNACIONES_PATH = '/asignaciones';
 const ADMINISTRADORES_PATH = '/administradores';
 const pilotDirectory = createPilotDirectoryWriter(firebaseDatabase, () => getAuth().currentUser?.uid);
@@ -64,6 +65,14 @@ const saveMonthlySchedule = createMonthlyScheduleWriter(firebaseDatabase, () => 
 
 export const AdminService = {
   saveMonthlySchedule,
+
+  subscribeToOperatingBus: (onUpdate: (busId: string | null) => void, onError: () => void) =>
+    onValue(ref(firebaseDatabase, OPERATING_BUS_PATH), snapshot => {
+      const value: unknown = snapshot.val();
+      onUpdate(typeof value === 'string' ? value : null);
+    }, onError),
+
+  setOperatingBus: (busId: string) => set(ref(firebaseDatabase, OPERATING_BUS_PATH), busId),
   // ============================
   // GESTIÓN DE CHOFERES
   // ============================

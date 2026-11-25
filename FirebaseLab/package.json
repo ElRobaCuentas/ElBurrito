@@ -13,7 +13,9 @@
     "t04": "node lab.js t04",
     "test:t04": "node lab.js t04-test",
     "r02": "node lab.js r02",
-    "test:r02": "node lab.js r02-test"
+    "test:r02": "node lab.js r02-test",
+    "r03": "node lab.js r03",
+    "test:r03": "node lab.js r03-test"
   },
   "engines": {
     "node": ">=24.12.0"
