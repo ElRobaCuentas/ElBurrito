@@ -5,7 +5,7 @@ import { assertFails, initializeTestEnvironment } from '@firebase/rules-unit-tes
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectAuthEmulator, createUserWithEmailAndPassword, inMemoryPersistence, initializeAuth, signOut } from 'firebase/auth';
 import { connectDatabaseEmulator, getDatabase, get, goOffline, ref, update } from 'firebase/database';
-import { DATABASE_URL, PILOTO_RULES_FILE, PROJECT_ID, checkEmulators, loadConfiguration } from '../lab.js';
+import { DATABASE_URL, R01_RULES_FILE, PROJECT_ID, checkEmulators, loadConfiguration } from '../lab.js';
 
 const ADMIN = 'admin-t03';
 const LEGACY = 'conductor-t03';
@@ -19,6 +19,14 @@ const TODAY = '2026-11-24';
 const DAY = `/directorioPiloto/${BUS}/${TODAY}`;
 const LOCATION = '/ubicacion_buses';
 const TARGET = `${LOCATION}/${BUS}`;
+const MONTH = '2026-11';
+const PROGRAM = `/programacionMensual/${MONTH}`;
+const MONTH_DIRECTORY = '/directorioMensualPiloto';
+const MONTH_NAMES = `${MONTH_DIRECTORY}/${MONTH}`;
+const PLANNED_BUS = 'LEG-101';
+const program = { busPrevistoId: PLANNED_BUS, conductores: { [DNI]: true } };
+const pilotPath = uid => `/pilotos/${uid}`;
+const publicationPath = bus => `/buses/${bus}/publicacionPiloto`;
 
 // Payloads de updateBusLocation() y stopBusService(), sin campos de identidad.
 const publication = {
@@ -34,13 +42,18 @@ const writeLocation = (client, bus, data = publication) => client.ref(`${LOCATIO
 const consoleWrite = async values => environment.withSecurityRulesDisabled(async context => {
   await context.database(DATABASE_URL).ref('/').update(values);
 });
+const transfer = (destination, uid = TECH, source = BUS) => ({
+  [`${pilotPath(uid).slice(1)}/busId`]: destination,
+  [publicationPath(source).slice(1)]: { modo: 'tecnico' },
+  [publicationPath(destination).slice(1)]: { modo: 'tecnico', uid },
+});
 
 before(async () => {
   config = await loadConfiguration();
   await checkEmulators(config);
   environment = await initializeTestEnvironment({
     projectId: PROJECT_ID,
-    database: { ...config.emulators.database, rules: await readFile(PILOTO_RULES_FILE, 'utf8') },
+    database: { ...config.emulators.database, rules: await readFile(R01_RULES_FILE, 'utf8') },
   });
 });
 
@@ -175,15 +188,20 @@ test('T03.8 - Revocar la titularidad corta el acceso aunque la sesión de Auth s
     const { user } = await createUserWithEmailAndPassword(auth, 'piloto-t03@example.invalid', 'Ficticio-T03-2026!');
     const token = await user.getIdToken();
     const titular = `buses/${BUS}/publicacionPiloto/uid`;
-    await consoleWrite({ [`pilotos/${user.uid}`]: { busId: BUS }, [titular]: user.uid });
+    await consoleWrite({
+      [`pilotos/${user.uid}`]: { busId: BUS }, [titular]: user.uid,
+      [MONTH_NAMES.slice(1)]: { 'id-opaco': row },
+    });
     assert.ok((await get(ref(client, DAY))).exists());
     assert.ok((await get(ref(client, `/pilotos/${user.uid}`))).exists());
+    assert.deepEqual((await get(ref(client, MONTH_NAMES))).val(), { 'id-opaco': row });
     await update(ref(client, TARGET), publication);
 
     await consoleWrite({ [titular]: null });
     assert.equal(auth.currentUser.uid, user.uid);
     assert.equal(await user.getIdToken(), token);
     await assertFails(get(ref(client, DAY)));
+    await assertFails(get(ref(client, MONTH_NAMES)));
     await assertFails(get(ref(client, `/pilotos/${user.uid}`)));
     await assertFails(update(ref(client, TARGET), stop));
     await assertFails(writeLocation(db(LEGACY), BUS));
@@ -254,7 +272,7 @@ test('T03.12 - El cliente administrativo solo escribe las formas acordadas para 
     { modo: 'tecnico', uid: 1 }, { modo: 'tecnico', uid: TECH, activo: true }]) {
     await assertFails(mode.set(invalid));
   }
-  await mode.set({ modo: 'tecnico' });
+  await assertFails(mode.set({ modo: 'tecnico' }));
   await mode.set({ modo: 'tecnico', uid: TECH });
   await assertFails(admin.ref(`/directorioPiloto/${BUS}/no-es-fecha`).set({ asig: row }));
   for (const invalid of [1, { nombreVisible: 1 }, { nombreVisible: '' }, { ...row, desde: 1 }]) {
@@ -274,4 +292,126 @@ test('T03.13 - La cuenta técnica conserva únicamente los permisos genéricos v
   await assertFails(comment.once('value'));
   await assertFails(comment.update({ rating: 4 }));
   await assertFails(tech.ref('/comentarios/comentario-ajeno').set({ uid: STUDENT, rating: 5 }));
+});
+
+test('R01.1 - Solo CENTRAL administra la programación; PILOTO lee nombres de un mes concreto', async () => {
+  const admin = db(ADMIN);
+  await admin.ref(PROGRAM).set(program);
+  await admin.ref(MONTH_NAMES).set({ 'id-opaco': row });
+  assert.deepEqual((await admin.ref(PROGRAM).once('value')).val(), program);
+  assert.deepEqual((await admin.ref(MONTH_DIRECTORY).once('value')).val(), { [MONTH]: { 'id-opaco': row } });
+  assert.deepEqual((await db(TECH).ref(MONTH_NAMES).once('value')).val(), { 'id-opaco': row });
+  assert.equal((await db(TECH).ref(`${MONTH_DIRECTORY}/2026-12`).once('value')).exists(), false);
+  await assertFails(db(TECH).ref(`${MONTH_DIRECTORY}/2026-13`).once('value'));
+  await assertFails(db(TECH).ref(MONTH_DIRECTORY).once('value'));
+  for (const uid of [undefined, STUDENT, LEGACY, SECOND, TECH]) {
+    const client = db(uid);
+    await assertFails(client.ref(PROGRAM).once('value'));
+    await assertFails(client.ref(PROGRAM).set(program));
+    await assertFails(client.ref(MONTH_NAMES).set({ 'id-opaco': row }));
+    if (uid !== TECH) await assertFails(client.ref(MONTH_NAMES).once('value'));
+  }
+});
+
+test('R01.2 - Guardado mensual multipath valida ambos formatos y revierte el conjunto si uno falla', async () => {
+  const admin = db(ADMIN);
+  const names = { 'id-opaco': row };
+  const save = (source, projection) => admin.ref('/').update({
+    [PROGRAM.slice(1)]: source, [MONTH_NAMES.slice(1)]: projection,
+  });
+  await save(program, names);
+  const nextProgram = { ...program, busPrevistoId: BUS };
+  const nextNames = { 'nuevo-id': { nombreVisible: 'Otro Nombre' } };
+  await assertFails(save(nextProgram, { 'nuevo-id': { ...row, dni: DNI } }));
+  await assertFails(save({ ...nextProgram, conductores: { [DNI]: false } }, nextNames));
+  assert.deepEqual((await admin.ref(PROGRAM).once('value')).val(), program);
+  assert.deepEqual((await db(TECH).ref(MONTH_NAMES).once('value')).val(), names);
+  await save(nextProgram, nextNames);
+  assert.deepEqual((await admin.ref(PROGRAM).once('value')).val(), nextProgram);
+  assert.deepEqual((await db(TECH).ref(MONTH_NAMES).once('value')).val(), nextNames);
+  await assertFails(admin.ref(`${PROGRAM}/busPrevistoId`).remove());
+  await assertFails(admin.ref(PROGRAM).set({ ...program, turno: 'mañana' }));
+  await assertFails(admin.ref(PROGRAM).set({ ...program, busPrevistoId: 'buses/otra' }));
+  await assertFails(admin.ref(`${MONTH_NAMES}/nuevo-id`).set({ nombreVisible: '   ' }));
+  await assertFails(admin.ref('/programacionMensual/2026-00').set(program));
+  await assertFails(admin.ref(`${MONTH_DIRECTORY}/2026-13`).set(names));
+  await save({ busPrevistoId: BUS }, null);
+  assert.equal((await db(TECH).ref(MONTH_NAMES).once('value')).exists(), false);
+});
+
+test('R01.3 - CENTRAL transfiere el bus, mantiene la programación y la publicación cambia de placa', async () => {
+  const admin = db(ADMIN);
+  const tech = db(TECH);
+  const destination = 'LEG-102';
+  await admin.ref(PROGRAM).set({ ...program, busPrevistoId: BUS });
+  await assertFails(admin.ref('/pilotos').once('value'));
+  assert.deepEqual((await admin.ref(pilotPath(TECH)).once('value')).val(), { busId: BUS });
+  await writeLocation(tech, BUS);
+  await writeLocation(tech, BUS, stop);
+  await admin.ref('/').update(transfer(destination));
+  assert.deepEqual((await tech.ref(pilotPath(TECH)).once('value')).val(), { busId: destination });
+  assert.deepEqual((await admin.ref(publicationPath(BUS)).once('value')).val(), { modo: 'tecnico' });
+  assert.deepEqual((await admin.ref(publicationPath(destination)).once('value')).val(), { modo: 'tecnico', uid: TECH });
+  assert.equal((await admin.ref(`${PROGRAM}/busPrevistoId`).once('value')).val(), BUS);
+  await assertFails(writeLocation(tech, BUS));
+  await assertFails(writeLocation(tech, BUS, stop));
+  await assertFails(writeLocation(db(LEGACY), BUS));
+  await assertFails(admin.ref(publicationPath(BUS)).set({ modo: 'legado' }));
+  await writeLocation(tech, destination);
+  assert.deepEqual((await db().ref(`${LOCATION}/${destination}`).once('value')).val(), publication);
+  await writeLocation(tech, destination, stop);
+  assert.deepEqual((await db().ref(`${LOCATION}/${destination}`).once('value')).val(), { ...publication, ...stop });
+  await assertFails(writeLocation(db(LEGACY), destination));
+  await writeLocation(db(LEGACY), PLANNED_BUS);
+  await admin.ref('/').update({
+    [`${pilotPath(TECH).slice(1)}/busId`]: BUS,
+    [`${publicationPath(destination).slice(1)}/uid`]: null,
+    [publicationPath(BUS).slice(1)]: { modo: 'tecnico', uid: TECH },
+  });
+  assert.deepEqual((await tech.ref(pilotPath(TECH)).once('value')).val(), { busId: BUS });
+});
+
+test('R01.4 - Rechaza transferencias parciales, sustitución de otro titular y borrados del vínculo', async () => {
+  const admin = db(ADMIN);
+  const sourceKey = publicationPath(BUS).slice(1);
+  const changes = transfer('SIN-TITULAR');
+  const entries = Object.entries(changes);
+  for (const key of Object.keys(changes)) {
+    await assertFails(admin.ref('/').update(Object.fromEntries(entries.filter(([path]) => path !== key))));
+    await assertFails(admin.ref('/').update({ [key]: changes[key] }));
+  }
+  for (const values of [
+    transfer('TEC-202'), transfer('NO-REGISTRADO'),
+    { ...changes, [sourceKey]: { modo: 'legado' } },
+    { ...changes, [sourceKey]: null },
+    { ...Object.fromEntries(entries.filter(([path]) => path !== sourceKey)), [`buses/${BUS}`]: null },
+  ]) await assertFails(admin.ref('/').update(values));
+  await assertFails(admin.ref(`${publicationPath(BUS)}/uid`).remove());
+  await assertFails(admin.ref(pilotPath(TECH)).remove());
+  await assertFails(admin.ref(`${pilotPath(TECH)}/busId`).remove());
+  await assertFails(admin.ref('/buses').remove());
+  await assertFails(db(TECH).ref('/').update(changes));
+  assert.deepEqual((await admin.ref(pilotPath(TECH)).once('value')).val(), { busId: BUS });
+  assert.deepEqual((await admin.ref(publicationPath(BUS)).once('value')).val(), { modo: 'tecnico', uid: TECH });
+  assert.deepEqual((await admin.ref(publicationPath('SIN-TITULAR')).once('value')).val(), { modo: 'tecnico' });
+  assert.deepEqual((await admin.ref(publicationPath('TEC-202')).once('value')).val(), { modo: 'tecnico', uid: OTHER });
+});
+
+test('R01.5 - CENTRAL conserva el CRUD por placa, sin aprovisionar ni reactivar dispositivos', async () => {
+  const admin = db(ADMIN);
+  const values = { 'buses/CRUD-101': { activo: true }, 'ubicacion_buses/CRUD-101': stop };
+  await admin.ref('/').update(values);
+  await admin.ref('/buses/CRUD-101/activo').set(false);
+  await admin.ref(`/buses/${BUS}/activo`).set(false);
+  await assertFails(admin.ref('/').update({
+    [`${pilotPath(STUDENT).slice(1)}/busId`]: 'CRUD-101',
+    [publicationPath('CRUD-101').slice(1)]: { modo: 'tecnico', uid: STUDENT },
+  }));
+  await consoleWrite({ [`${publicationPath(BUS).slice(1)}/uid`]: null });
+  await assertFails(admin.ref('/').update(transfer('CRUD-101')));
+  await assertFails(admin.ref(`${publicationPath(BUS)}/uid`).set(TECH));
+  assert.equal((await admin.ref(pilotPath(STUDENT)).once('value')).exists(), false);
+  assert.deepEqual((await admin.ref(pilotPath(TECH)).once('value')).val(), { busId: BUS });
+  await admin.ref('/').update(Object.fromEntries(Object.keys(values).map(key => [key, null])));
+  assert.equal((await admin.ref('/buses/CRUD-101').once('value')).exists(), false);
 });

@@ -11,6 +11,7 @@ export const HOST = '127.0.0.1';
 const PORTS = { auth: 9099, database: 9000, hub: 4400, logging: 4500 };
 export const DATABASE_URL = `http://${HOST}:${PORTS.database}/?ns=${PROJECT_ID}`;
 export const PILOTO_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-piloto.rules.json');
+export const R01_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-r01-piloto.rules.json');
 const REGRESSION_TEST_FILES = [
   'tests/rules.test.js', 'tests/i03-choferes.test.js', 'tests/i03-asignaciones.test.js',
   'tests/i04-comentarios.test.js', 'tests/t03-piloto.test.js',

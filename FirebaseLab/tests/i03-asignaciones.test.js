@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  PILOTO_RULES_FILE, PROJECT_ID, DATABASE_URL, loadConfiguration, checkEmulators,
+  R01_RULES_FILE, PROJECT_ID, DATABASE_URL, loadConfiguration, checkEmulators,
 } from '../lab.js';
 
 const ADMIN_UID = 'uid-admin-ficticio';
@@ -44,13 +44,13 @@ const database = context => context.database(DATABASE_URL);
 before(async () => {
   const config = await loadConfiguration();
   await checkEmulators(config);
-  console.log(`Preflight I03 asignaciones OK: ${PROJECT_ID}; candidata acumulativa I03+I04+T03.`);
+  console.log(`Preflight I03 asignaciones OK: ${PROJECT_ID}; candidata acumulativa R01.`);
   environment = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     database: {
       host: config.emulators.database.host,
       port: config.emulators.database.port,
-      rules: await readFile(PILOTO_RULES_FILE, 'utf8'),
+      rules: await readFile(R01_RULES_FILE, 'utf8'),
     },
   });
   await environment.withSecurityRulesDisabled(async context => {
