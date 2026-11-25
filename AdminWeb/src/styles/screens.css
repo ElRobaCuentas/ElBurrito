@@ -312,7 +312,7 @@
 
 .board-row {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) 104px minmax(0, 1fr) auto;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--sp-4);
   padding: 13px var(--sp-5);
@@ -326,23 +326,6 @@
 
 .board-row:hover {
   background: rgba(236, 243, 245, 0.05);
-}
-
-.board-time {
-  font-family: var(--font-display);
-  font-size: 21px;
-  font-weight: var(--fw-semibold);
-  color: var(--color-text);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-
-.board-time small {
-  font-family: var(--font-sans);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-regular);
-  color: var(--color-text-muted);
 }
 
 .board-bus {
@@ -444,10 +427,6 @@
     gap: var(--sp-2) var(--sp-3);
   }
 
-  .board-time {
-    font-size: 19px;
-  }
-
   .board-driver {
     grid-column: 1;
   }
@@ -481,68 +460,4 @@
 
 .steps .chip-grid {
   max-width: 780px;
-}
-
-.steps .time-grid {
-  max-width: 480px;
-}
-
-.steps .turnos-editor {
-  max-width: 560px;
-}
-
-.time-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--sp-4);
-}
-
-@media (max-width: 520px) {
-  .time-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.turnos-editor {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-4);
-}
-
-.turnos-editor > .btn {
-  align-self: flex-start;
-}
-
-.turno-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-  padding: 14px;
-  background: var(--color-surface-2);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-}
-
-.turno-row .field {
-  margin-bottom: 0;
-}
-
-.turno-row-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-}
-
-.turno-num {
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: var(--fw-semibold);
-  color: var(--color-text);
-}
-
-.turnos-modal {
-  max-height: min(60vh, 520px);
-  overflow-y: auto;
-  padding-right: var(--sp-2);
 }

@@ -11,7 +11,6 @@ import {
 } from '../../../shared/config/firebase';
 import { getLimaDateString, isDateOnOrAfter, isValidDateString } from '../../../shared/utils/date';
 import { isValidDni, normalizeDni } from '../../../shared/utils/dni';
-import { sortTurnos, validateTurnos, type Turno } from '../utils/turno';
 
 export interface Chofer {
   dni: string;
@@ -36,7 +35,8 @@ export interface Asignacion {
   busId: string;
   fecha: string;
   activo: boolean;
-  turnos?: Turno[];
+  // Campos legacy de solo lectura para registros históricos. CENTRAL ya no los escribe.
+  turnos?: { inicio: number; fin: number }[];
   horaInicio?: number;
   horaFin?: number;
   createdAt?: number;
@@ -272,7 +272,6 @@ export const AdminService = {
     choferId: string,
     busId: string,
     fecha: string,
-    turnos: Turno[],
   ) => {
     const fechaNormalizada = fecha.trim();
     if (!isValidDateString(fechaNormalizada)) {
@@ -283,12 +282,6 @@ export const AdminService = {
     if (!isDateOnOrAfter(fechaNormalizada, today)) {
       throw new Error('No se pueden crear asignaciones para fechas anteriores a hoy.');
     }
-
-    const errorTurnos = validateTurnos(turnos);
-    if (errorTurnos) throw new Error(errorTurnos);
-
-    const turnosOrdenados = sortTurnos(turnos);
-    const primerTurno = turnosOrdenados[0];
 
     const dbRef = ref(firebaseDatabase, ASIGNACIONES_PATH);
 
@@ -314,9 +307,6 @@ export const AdminService = {
       busId,
       fecha: fechaNormalizada,
       activo: true,
-      turnos: turnosOrdenados,
-      horaInicio: primerTurno.inicio,
-      horaFin: primerTurno.fin,
       createdAt: Date.now(),
       createdBy: adminUid,
     });
@@ -334,31 +324,6 @@ export const AdminService = {
       console.error('Error cancelando asignación:', error);
       return false;
     }
-  },
-
-  // 4.1 Actualizar turnos de una asignación existente
-  updateTurnos: async (asignacionId: string, turnos: Turno[]) => {
-    const errorTurnos = validateTurnos(turnos);
-    if (errorTurnos) throw new Error(errorTurnos);
-
-    const turnosOrdenados = sortTurnos(turnos);
-    const primerTurno = turnosOrdenados[0];
-
-    const asignacionRef = ref(firebaseDatabase, `${ASIGNACIONES_PATH}/${asignacionId}`);
-    const snapshot = await get(asignacionRef);
-    if (!snapshot.exists()) throw new Error('La asignación ya no existe.');
-
-    const asignacion = snapshot.val() as { activo?: boolean };
-    if (asignacion.activo !== true) {
-      throw new Error('La asignación ya no está activa.');
-    }
-
-    await update(asignacionRef, {
-      turnos: turnosOrdenados,
-      horaInicio: primerTurno.inicio,
-      horaFin: primerTurno.fin,
-    });
-    return true;
   },
 
   // ============================

@@ -124,8 +124,8 @@ conductor.
 
 Al validar INICIAR, `trackingIntent.run` fija `{driverDni, busId}`. Esa
 identidad la usan GPS y la parada aunque la pantalla se remonte o la asignación
-cambie después. Los `turnos` son informativos: no habilitan ni bloquean el
-tracking (ADR-028).
+cambie después. Los `turnos` históricos, cuando existen, son informativos: no
+habilitan ni bloquean el tracking (ADR-028, ADR-031).
 
 El respaldo de asignación vive en un `useRef` de la pantalla, no en el objeto
 compartido de intención. Solo sirve para el mismo conductor y la misma fecha.

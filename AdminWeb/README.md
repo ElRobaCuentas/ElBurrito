@@ -29,16 +29,11 @@ src/
 │   ├── screen/
 │   │   ├── ChoferesScreen.tsx       ← Gestión de conductores (crear, editar, activar/desactivar)
 │   │   ├── BusesScreen.tsx          ← Gestión de buses (crear, activar/desactivar, eliminar)
-│   │   ├── AsignacionesScreen.tsx   ← Formulario y listado por fecha, editar horarios
+│   │   ├── AsignacionesScreen.tsx   ← Formulario y listado de asignaciones por fecha
 │   │   └── AdminsScreen.tsx         ← Gestión de administradores
-│   ├── components/
-│   │   └── TurnosEditor.tsx         ← Editor reutilizable de turnos
-│   ├── services/
-│   │   ├── admin_service.ts         ← Toda la lógica CRUD (Firebase Auth + RTDB)
-│   │   └── admin_check.ts           ← Verificación de rol admin en /administradores/{uid}
-│   └── utils/
-│       ├── turno.ts                 ← Modelo/validación/format de turnos
-│       └── turnoDraft.ts            ← Estado de edición de turnos
+│   └── services/
+│       ├── admin_service.ts         ← Toda la lógica CRUD (Firebase Auth + RTDB)
+│       └── admin_check.ts           ← Verificación de rol admin en /administradores/{uid}
 └── shared/
     ├── config/
     │   ├── env.ts                   ← Validación de variables VITE_FIREBASE_*
@@ -49,7 +44,7 @@ src/
     ├── ui/                          ← Primitivas reutilizables (Button, Field, Card, Modal, Toast…)
     └── utils/
         ├── dni.ts                   ← Normalización y validación de DNI (8 dígitos)
-        ├── format.ts                ← Formateo de fechas y nombres de admin
+        ├── format.ts                ← Formateo de fechas, marcas de creación y nombres de admin
         ├── date.ts                  ← Fechas de calendario America/Lima
         └── timeout.ts               ← Helper con timeout para reads de RTDB
 ```
@@ -87,17 +82,20 @@ completo se mantiene en la [arquitectura compartida](../docs/architecture/overvi
 
 | Módulo | Ruta | Descripción |
 |--------|------|-------------|
-| **Asignaciones** | `/` (`/asignaciones` redirige) | Formulario de creación y listado por fecha con horarios, placa, conductor y fecha de creación cuando está disponible. Permite editar horarios o cancelar asignaciones |
+| **Asignaciones** | `/` (`/asignaciones` redirige) | Formulario de creación (fecha, conductor y bus) y listado por fecha con placa, conductor y fecha de creación cuando está disponible. Permite cancelar asignaciones |
 | **Choferes** | `/choferes` | Crear, listar, editar y activar/desactivar conductores. Desactivar conserva su cuenta y su historial (no se elimina). Cada creación genera una cuenta Firebase Auth (`{dni}@conductor.com`) y el nodo en `/choferes/{dni}` |
 | **Buses** | `/buses` | Crear, listar, activar/desactivar y eliminar buses. Al crear, se inicializa `/ubicacion_buses/{placa}` con `isActive: false` |
 | **Administradores** | `/admins` | Crear, editar y retirar el acceso administrativo. Crear genera cuenta Firebase Auth (`{dni}@admin.com`) y nodo en `/administradores/{uid}`. Retirar acceso borra solo el nodo RTDB; la cuenta Auth se elimina manualmente en Firebase Console |
 
-### Asignaciones y turnos
+### Asignaciones
 
 - Una asignación activa por conductor + fecha; un solo bus.
-- `turnos` es un array de intervalos `{ inicio, fin }` en minutos; mínimo uno, mismo día, sin solapamientos y ordenado.
-- `horaInicio`/`horaFin` se mantienen como espejo del primer turno para compatibilidad.
-- Los turnos no inician ni detienen el tracking del conductor; el conductor sigue usando el bus asignado.
+- Se crea indicando fecha, conductor y bus. No se registran horarios ni turnos.
+- No hay edición: para corregir una asignación, se cancela y se crea otra.
+- Los registros históricos pueden conservar `turnos`, `horaInicio` y `horaFin`;
+  no se migran, no se editan y no se muestran en el listado.
+- Los horarios históricos, cuando existen, no inician ni detienen el tracking
+  del conductor; el conductor sigue usando el bus asignado.
 - Al crear no se comprueba que el bus esté libre; sí se bloquea su eliminación si tiene una asignación activa o futura.
 
 Los contratos de nodos, campos y permisos se mantienen en el

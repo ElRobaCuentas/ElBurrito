@@ -145,11 +145,8 @@ createBus:
     → /ubicacion_buses/{placa} = { isActive:false }
 
 createAsignacion:
-    → /asignaciones/{pushId} con choferId, busId, fecha, turnos,
+    → /asignaciones/{pushId} con choferId, busId, fecha, activo,
       createdAt y createdBy
-
-updateTurnos:
-    → actualiza turnos y espejo horaInicio/horaFin del mismo nodo
 
 createAdmin:
     Auth temporal (${dni}@admin.com)
@@ -191,11 +188,8 @@ pertenecen al README de cada aplicación; esta tabla es el mapa de arquitectura.
 | `src/features/admin/services/admin_check.ts` | `existeAdministrador(uid)` con timeout |
 | `src/features/admin/screen/ChoferesScreen.tsx` | Gestión de conductores |
 | `src/features/admin/screen/BusesScreen.tsx` | CRUD de buses |
-| `src/features/admin/screen/AsignacionesScreen.tsx` | Asignaciones por fecha y edición de turnos |
+| `src/features/admin/screen/AsignacionesScreen.tsx` | Asignaciones por fecha (alta y cancelación) |
 | `src/features/admin/screen/AdminsScreen.tsx` | Gestión de administradores |
-| `src/features/admin/components/TurnosEditor.tsx` | Editor reutilizable de turnos |
-| `src/features/admin/utils/turno.ts` | Modelo, validación y formato de turnos |
-| `src/features/admin/utils/turnoDraft.ts` | Estado de edición de turnos |
 | `src/features/pulso/services/pulso_service.ts` | Cliente de `GET /api/pulso` con el token de sesión y validación del contrato |
 | `src/features/pulso/pulsoPresentation.ts` | Etiquetas y formato es-PE de la pantalla PULSO |
 | `src/features/pulso/screen/PulsoScreen.tsx` | Vista `/pulso`: estados diferenciados y refresco automático cada 60 s con Actualizar manual |

@@ -24,13 +24,13 @@ los permisos efectivos, sin confundirlos con el contrato documentado.
 
 ## 2. Convenciones de Datos
 
-### Timestamps, fechas y turnos
+### Timestamps, fechas y horarios legacy
 
 | Uso | Representación |
 |-----|----------------|
 | Tracking, creación de registros, `ultimaConexion`, feedback | Unix epoch en milisegundos (entero) |
 | `fecha` de asignación | String `YYYY-MM-DD`, día calendario `America/Lima` |
-| `turnos[].inicio` / `fin` | Entero en minutos desde medianoche (0–1439) |
+| `turnos[].inicio` / `fin` | Legacy: entero en minutos desde medianoche (0–1439); no se escribe en altas nuevas |
 
 Los clientes usan `Date.now()` al intentar publicar. `ServerValue.TIMESTAMP`
 se usa en perfiles y feedback. El `timestamp` de tracking es el de la
@@ -187,10 +187,10 @@ contra borrar un bus con asignación activa/futura está en la pantalla
 ### `/asignaciones/{pushId}`
 
 Relación diaria conductor↔bus. CENTRAL escucha la colección y filtra por
-fecha; crea, cancela y edita turnos. PILOTO solo lee. La lectura del
-conductor está limitada a su propio `choferId` mediante consulta indexada.
-El alta exige una sesión activa en el servicio; `updateTurnos()` no repite esa
-comprobación. La autorización real de escritura la impone la regla admin.
+fecha; crea y cancela. PILOTO solo lee. La lectura del conductor está limitada
+a su propio `choferId` mediante consulta indexada. El alta exige una sesión
+activa en el servicio. La autorización real de escritura la impone la regla
+admin.
 
 ```json
 {
@@ -200,12 +200,6 @@ comprobación. La autorización real de escritura la impone la regla admin.
       "busId": "ABC-123",
       "fecha": "2025-06-09",
       "activo": true,
-      "turnos": [
-        { "inicio": 420, "fin": 480 },
-        { "inicio": 1140, "fin": 1260 }
-      ],
-      "horaInicio": 420,
-      "horaFin": 480,
       "createdAt": 1776948195000,
       "createdBy": "jDhveoruZpgX5ZksfrWd5qcrDcp1"
     }
@@ -219,17 +213,17 @@ comprobación. La autorización real de escritura la impone la regla admin.
 | `busId` | string | Placa; coincide con `/buses` |
 | `fecha` | string | `YYYY-MM-DD` en `America/Lima`; alta solo hoy o futuro |
 | `activo` | boolean | Asignación vigente; cancelar solo lo pone en `false` |
-| `turnos` | array | Fuente de verdad; intervalos `{ inicio, fin }` en minutos |
-| `horaInicio` | number | Legacy: espejo de `turnos[0].inicio` |
-| `horaFin` | number | Legacy: espejo de `turnos[0].fin` |
+| `turnos` | array | Legacy opcional; intervalos `{ inicio, fin }` en minutos. No se escribe en altas nuevas |
+| `horaInicio` | number | Legacy opcional; espejo histórico de `turnos[0].inicio` |
+| `horaFin` | number | Legacy opcional; espejo histórico de `turnos[0].fin` |
 | `createdAt` | number | Unix ms de creación; se muestra en la UI |
 | `createdBy` | string | UID del admin creador (coincide con `/administradores`); auditoría, no autorización |
 
-**Turnos.** Mínimo uno; `inicio < fin`; sin cruzar medianoche; sin
-solapamientos; ordenados; consecutivos o separados permitidos. Editar turnos
-actualiza `turnos`, `horaInicio` y `horaFin`, y solo se permite en asignaciones
-existentes y activas. Los turnos son informativos y no inician ni detienen el
-tracking.
+**Horarios (legacy).** Las altas nuevas no incluyen horarios: la asignación se
+define por fecha, conductor y bus (ADR-031). Los registros históricos pueden
+conservar `turnos`, `horaInicio` y `horaFin`; se dejan intactos, sin migración,
+y CENTRAL ya no los valida, edita ni muestra. Los horarios son informativos y
+no inician ni detienen el tracking.
 
 **Exclusividad.** `createAsignacion()` lee la colección y rechaza si el mismo
 conductor ya tiene una asignación activa para la fecha. Es una validación
@@ -238,11 +232,11 @@ reglas**: dos altas concurrentes podrían duplicar. No valida que el bus esté
 libre; varios conductores pueden compartir bus. `hasActiveOrFutureBusAssignment`
 solo protege el borrado de buses desde la pantalla.
 
-**Compatibilidad.** Registros anteriores al multi-turno pueden carecer de
-`turnos`; `getTurnos()` usa `horaInicio`/`horaFin` como un único turno si
-forman un intervalo válido. Pueden faltar `createdAt`/`createdBy`; la UI
-muestra `createdAt` condicionalmente y hoy no renderiza `createdBy`. No hay
-migración masiva.
+**Compatibilidad.** Los registros históricos pueden carecer de `turnos` o
+incluirlo como lista u objeto; algunos solo tienen `horaInicio`/`horaFin`. No
+hay migración ni normalización en CENTRAL, y PILOTO no consume esos campos.
+Pueden faltar `createdAt`/`createdBy`; la UI muestra `createdAt`
+condicionalmente y hoy no renderiza `createdBy`.
 
 **I08.** PILOTO valida al montar y al pulsar INICIAR con
 `orderByChild('choferId').equalTo(dni)` y la fecha Lima del momento. Una
@@ -329,8 +323,8 @@ lectura permanece denegada.
 |------|--------------------|
 | Conductor anterior sin `uid` | Requiere backfill manual del índice para publicar tracking |
 | Administrador legacy (`true` u objeto) | Válido para autorización por existencia |
-| Asignación sin `turnos` | Se lee como un turno desde `horaInicio`/`horaFin` |
-| `turnos` como objeto legacy | Se normaliza a lista; si no hay turnos válidos, se usa el espejo |
+| Asignación sin `turnos` | Forma esperada en las altas nuevas; no requiere migración |
+| `turnos` como objeto legacy | Se conserva sin normalizar; CENTRAL y PILOTO no lo consumen |
 | Asignación sin `createdAt`/`createdBy` | La UI tolera su ausencia; no hay migración masiva |
 | Perfil local persistido | Puede sobrevivir offline; no sustituye la fuente RTDB |
 

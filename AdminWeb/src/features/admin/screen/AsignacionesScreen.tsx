@@ -4,16 +4,12 @@ import {
 } from '../services/admin_service';
 import { Field } from '../../../shared/ui/Field';
 import { Button } from '../../../shared/ui/Button';
-import { ConfirmDialog, Modal } from '../../../shared/ui/Modal';
+import { ConfirmDialog } from '../../../shared/ui/Modal';
 import { useToast } from '../../../shared/ui/toastContext';
 import {
   formatCalendarDate, isDateOnOrAfter, isValidDateString,
 } from '../../../shared/utils/date';
-import { TurnosEditor } from '../components/TurnosEditor';
-import {
-  formatCreatedAt, formatHora, getTurnos, parseTurnos, type Turno,
-} from '../utils/turno';
-import { createTurnoDraft, type TurnoDraft } from '../utils/turnoDraft';
+import { formatCreatedAt } from '../../../shared/utils/format';
 
 const nombreChofer = (chofer?: Chofer) =>
   chofer ? `${chofer.nombre} ${chofer.apellidos}`.trim() : '';
@@ -31,12 +27,7 @@ export const AsignacionesScreen = () => {
   const [createFecha, setCreateFecha] = useState(today);
   const [selectedChofer, setSelectedChofer] = useState<string | null>(null);
   const [selectedBus, setSelectedBus] = useState<string | null>(null);
-  const [createTurnos, setCreateTurnos] = useState<TurnoDraft[]>(() => [createTurnoDraft()]);
   const [creating, setCreating] = useState(false);
-
-  const [editTarget, setEditTarget] = useState<Asignacion | null>(null);
-  const [editTurnos, setEditTurnos] = useState<TurnoDraft[]>([]);
-  const [savingTurnos, setSavingTurnos] = useState(false);
 
   const [cancelTarget, setCancelTarget] = useState<Asignacion | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -99,20 +90,13 @@ export const AsignacionesScreen = () => {
       return;
     }
 
-    const { turnos, error: turnosError } = parseTurnos(createTurnos);
-    if (turnosError) {
-      toast.error(turnosError);
-      return;
-    }
-
     setCreating(true);
     try {
-      await AdminService.createAsignacion(selectedChofer, selectedBus, fecha, turnos);
+      await AdminService.createAsignacion(selectedChofer, selectedBus, fecha);
       toast.success('Asignación creada.');
       setSelectedFecha(fecha);
       setSelectedChofer(null);
       setSelectedBus(null);
-      setCreateTurnos([createTurnoDraft()]);
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -133,45 +117,7 @@ export const AsignacionesScreen = () => {
     }
   };
 
-  const draftsFromTurnos = (turnos: Turno[]): TurnoDraft[] =>
-    turnos.map(turno => createTurnoDraft(formatHora(turno.inicio), formatHora(turno.fin)));
-
-  const openEdit = (asignacion: Asignacion) => {
-    const existingDrafts = draftsFromTurnos(getTurnos(asignacion));
-    setEditTarget(asignacion);
-    setEditTurnos(existingDrafts.length > 0 ? existingDrafts : [createTurnoDraft()]);
-  };
-
-  const closeEdit = () => {
-    if (savingTurnos) return;
-    setEditTarget(null);
-    setEditTurnos([]);
-  };
-
-  const handleSaveTurnos = async () => {
-    if (!editTarget) return;
-
-    const { turnos, error: validationError } = parseTurnos(editTurnos);
-    if (validationError) {
-      toast.error(validationError);
-      return;
-    }
-
-    setSavingTurnos(true);
-    try {
-      await AdminService.updateTurnos(editTarget.id, turnos);
-      toast.success('Horarios actualizados.');
-      setEditTarget(null);
-      setEditTurnos([]);
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setSavingTurnos(false);
-    }
-  };
-
   const cancelNombre = cancelTarget ? choferNombre(cancelTarget.choferId) : '';
-  const editNombre = editTarget ? choferNombre(editTarget.choferId) : '';
 
   return (
     <div className="stack">
@@ -215,21 +161,12 @@ export const AsignacionesScreen = () => {
         <section className="board" aria-labelledby="asignaciones-title">
           <ul className="board-list">
             {asignaciones.map((item, index) => {
-              const turnos = getTurnos(item);
               return (
                 <li
                   className="board-row"
                   key={item.id}
                   style={{ animationDelay: `${Math.min(index, 12) * 30}ms` }}
                 >
-                  <div className="board-time">
-                    {turnos.length ? turnos.map((turno, turnoIndex) => (
-                      <div key={`${turno.inicio}-${turno.fin}`}>
-                        {formatHora(turno.inicio)} - {formatHora(turno.fin)}
-                        {turnos.length > 1 ? <small> (Horario {turnoIndex + 1})</small> : null}
-                      </div>
-                    )) : 'Sin horario'}
-                  </div>
                   <span className="plate plate-sm board-bus">{item.busId}</span>
                   <div className="board-driver">
                     {choferNombre(item.choferId)}
@@ -238,13 +175,6 @@ export const AsignacionesScreen = () => {
                     ) : <small>Fecha de creación no disponible</small>}
                   </div>
                   <div className="board-actions">
-                    <button
-                      type="button"
-                      className="board-action"
-                      onClick={() => openEdit(item)}
-                    >
-                      Editar
-                    </button>
                     <button
                       type="button"
                       className="board-action board-action-danger"
@@ -327,54 +257,12 @@ export const AsignacionesScreen = () => {
               </div>
             )}
           </div>
-
-          <div>
-            <div className="step-label">
-              <span className="step-num">4</span> ¿A qué hora?
-            </div>
-            <TurnosEditor
-              idPrefix="crear-horarios"
-              value={createTurnos}
-              onChange={setCreateTurnos}
-              disabled={creating}
-            />
-          </div>
         </div>
           <Button onClick={handleCreate} disabled={creating}>
             {creating ? 'Creando…' : 'Crear asignación'}
           </Button>
         </div>
       </section>
-
-      <Modal
-        open={editTarget !== null}
-        title="Editar asignación"
-        onClose={closeEdit}
-        footer={
-          <>
-            <Button variant="secondary" onClick={closeEdit} disabled={savingTurnos}>
-              Cerrar
-            </Button>
-            <Button onClick={handleSaveTurnos} disabled={savingTurnos}>
-              {savingTurnos ? 'Guardando…' : 'Guardar'}
-            </Button>
-          </>
-        }
-      >
-        {editTarget ? (
-          <div className="turnos-modal">
-            <p className="text-muted">
-              {editNombre} · Bus {editTarget.busId} · {formatCalendarDate(editTarget.fecha)}
-            </p>
-            <TurnosEditor
-              idPrefix="editar-horarios"
-              value={editTurnos}
-              onChange={setEditTurnos}
-              disabled={savingTurnos}
-            />
-          </div>
-        ) : null}
-      </Modal>
 
       <ConfirmDialog
         open={cancelTarget !== null}

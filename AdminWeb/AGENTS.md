@@ -116,31 +116,30 @@ usa el proxy `/api/pulso`. Si agregás una variable, sumala ahí y al
 
 ### 5.7 Asignaciones
 
-`createAsignacion` valida que el conductor no tenga otra asignación activa
-**para la misma fecha** (hoy o futura) y que los turnos sean válidos. **No**
-valida que el bus esté libre: varios conductores pueden usar el mismo bus.
+Una asignación nueva se define por fecha, conductor y bus. `createAsignacion`
+valida que el conductor no tenga otra asignación activa **para la misma fecha**
+(hoy o futura). **No** exige horarios ni turnos, y **no** valida que el bus esté
+libre: varios conductores pueden usar el mismo bus.
 `hasActiveOrFutureBusAssignment` solo se usa en `BusesScreen` para bloquear la
 eliminación de un bus con asignación activa o futura; no está conectado al alta.
 No afirmes ni documentes una validación de bus que el código no ejecuta.
 
 `cancelarAsignacion` marca `activo: false`; no borra el nodo. Mantené el
-historial de asignaciones del día.
+historial de asignaciones del día. No existe edición de asignaciones: para
+corregir una, cancelá y creá otra (ADR-031).
 
-### 5.8 Turnos
+### 5.8 Horarios históricos
 
-Una asignación representa **un solo bus** para un conductor y una fecha. Los
-turnos son datos administrativos dentro del mismo `asignacionId`:
-`turnos: [{ inicio, fin }]`, en minutos desde medianoche.
+Las altas nuevas no escriben `turnos`, `horaInicio` ni `horaFin`, y CENTRAL ya
+no los muestra ni los edita. Los registros históricos pueden conservarlos; se
+dejan intactos, sin migración ni borrado.
 
-- `turnos` es la fuente de verdad; `horaInicio`/`horaFin` se conservan como
-  espejo del primer turno por compatibilidad con registros viejos.
-- Mínimo un turno, `inicio < fin`, mismo día (sin cruzar medianoche), sin
-  solapamientos y ordenados. Consecutivos y separados están permitidos.
-- Editar turnos usa `updateTurnos()` sobre el mismo nodo; no crees otra
-  asignación.
-- La unicidad sigue siendo una asignación activa por conductor + fecha.
-- No leas `turnos` desde PILOTO ni cambies el tracking: los turnos no inician
-  ni detienen el recorrido. Cambiar de bus requeriría otra fase.
+- `turnos` y el espejo `horaInicio`/`horaFin` son legacy de solo lectura. No
+  reintroduzcas su escritura ni `updateTurnos()`.
+- La unicidad sigue siendo una asignación activa por conductor + fecha, con un
+  solo bus.
+- No leas horarios desde PILOTO ni cambies el tracking: no habilitan ni detienen
+  el recorrido (ADR-027, ADR-031). Cambiar de bus requeriría otra fase.
 
 ### 5.9 Conductores y administradores
 
@@ -181,4 +180,5 @@ No versionar `.env` (gitignored).
 - Operaciones de Auth vía app temporal.
 - Convenciones de correo y validación de DNI sin cambios.
 - Sin `deleteChofer`; los conductores se desactivan.
+- Las altas de asignación no escriben `turnos`, `horaInicio` ni `horaFin`.
 - Documentación sincronizada según `../AGENTS.md` §7.

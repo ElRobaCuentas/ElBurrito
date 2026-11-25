@@ -197,7 +197,7 @@ Gestión contra RTDB:
 |---------|------|-------------|
 | Choferes | `/choferes/{dni}` | Crear (Auth + RTDB + índice `/choferes_uids`), listar, editar, activar/desactivar (no se eliminan) |
 | Buses | `/buses/{placa}` | Crear e inicializar `/ubicacion_buses/{placa}`, listar, toggle, eliminar |
-| Asignaciones | `/asignaciones/{pushId}` | Crear para hoy/futuro con uno o varios turnos (valida mínimo 1, inicio < fin, mismo día, sin solape y los ordena), validar exclusividad conductor/fecha, listar, editar turnos (con la misma validación/orden) y cancelar |
+| Asignaciones | `/asignaciones/{pushId}` | Crear para hoy/futuro indicando fecha, conductor y bus, validar exclusividad conductor/fecha, listar y cancelar. Sin horarios ni edición |
 | Administradores | `/administradores/{uid}` | Crear (Auth + RTDB), listar, editar, eliminar (nodo) |
 
 Al crear cuentas de Auth, `admin_service.ts` usa una **app temporal por
@@ -218,8 +218,9 @@ Límites de la operación administrativa:
 - Eliminar un administrador borra su nodo, no su cuenta de Authentication.
 - Crear un bus normaliza la placa y crea `/ubicacion_buses/{placa}` con
   `isActive:false`. Eliminarlo también elimina ese nodo.
-- Los turnos son datos administrativos dentro de una asignación; no habilitan
-  ni bloquean el tracking.
+- Las asignaciones nuevas no registran horarios. Los registros históricos con
+  `turnos`/`horaInicio`/`horaFin` se conservan sin migrar y no habilitan ni
+  bloquean el tracking (ADR-031).
 
 La estructura de archivos relevante está centralizada en §6.
 

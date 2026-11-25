@@ -61,10 +61,11 @@ funcionalidad planificada en implementada.
 | ADR-024 | Auditoría de asignaciones y «desactivar» | Vigente, con evolución |
 | ADR-025 | Migración a CENTRAL y dominios por rol | Vigente |
 | ADR-026 | Separación detener recorrido/logout | Vigente, con evolución I07 |
-| ADR-027 | Turnos informativos y un bus por conductor/fecha | Vigente |
+| ADR-027 | Turnos informativos y un bus por conductor/fecha | Sustituida parcialmente por ADR-031 (horarios) |
 | ADR-028 | Validación diaria y respaldo offline | Vigente, con precisión |
 | ADR-029 | Minimización de datos y Crashlytics | Vigente |
 | ADR-030 | Tolerancia a timestamps futuros | Vigente; integrada en `main`, validación física pendiente |
+| ADR-031 | Asignaciones sin horarios en CENTRAL | Vigente |
 
 ## 4. Decisiones
 
@@ -187,6 +188,12 @@ funcionalidad planificada en implementada.
 ### ADR-030: Tolerancia de cinco minutos para timestamps futuros de recepción (I06-B)
 
 [Consultar sección](adr-027-030.md#adr-030-tolerancia-de-cinco-minutos-para-timestamps-futuros-de-recepción-i06-b).
+
+**[ADR-031: asignaciones sin horarios](adr-031.md)**
+
+### ADR-031: Asignaciones sin horarios en CENTRAL
+
+[Consultar sección](adr-031.md#adr-031-asignaciones-sin-horarios-en-central).
 
 ## Referencias
 
