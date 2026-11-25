@@ -1,8 +1,7 @@
 import React from 'react';
 import TestRenderer, {act} from 'react-test-renderer';
 import {DriverApp} from '../src/DriverApp';
-import {SendCoordinates} from '../src/screen/SendCoordinates';
-import {LoginDriverScreen} from '../src/screen/LoginDriverScreen';
+import {PilotAccessScreen} from '../src/screen/PilotAccessScreen';
 
 const mockSetUserId = jest.fn();
 const mockOnAuthStateChanged = jest.fn();
@@ -16,11 +15,12 @@ jest.mock('@react-native-firebase/crashlytics', () => ({
   __esModule: true,
   default: () => ({setUserId: mockSetUserId}),
 }));
-jest.mock('../src/screen/SendCoordinates', () => ({
-  SendCoordinates: () => null,
+jest.mock('../src/screen/PilotAccessScreen', () => ({
+  PilotAccessScreen: () => null,
 }));
-jest.mock('../src/screen/LoginDriverScreen', () => ({
-  LoginDriverScreen: () => null,
+jest.mock('../src/services/pilotAccess', () => ({
+  initializePilotAuth: jest.fn(),
+  isPilotLab: false,
 }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaProvider: ({children}: {children: React.ReactNode}) => children,
@@ -40,8 +40,7 @@ describe('I11: identidad de Crashlytics sin bloquear el auth gate', () => {
     });
   };
   const expectScreen = (authenticated: boolean) => {
-    expect(renderer.root.findAllByType(SendCoordinates)).toHaveLength(authenticated ? 1 : 0);
-    expect(renderer.root.findAllByType(LoginDriverScreen)).toHaveLength(authenticated ? 0 : 1);
+    expect(Boolean(renderer.root.findByType(PilotAccessScreen).props.user)).toBe(authenticated);
   };
 
   beforeEach(async () => {
@@ -89,7 +88,7 @@ describe('I11: identidad de Crashlytics sin bloquear el auth gate', () => {
     // Solo prueba el orden de solicitudes: no simula la aplicación nativa del UID.
     await act(async () => resolvers.reverse().forEach(resolve => resolve()));
     expectScreen(true);
-    expect(renderer.root.findByType(SendCoordinates).props.driverDni).toBe('11112222');
+    expect(renderer.root.findByType(PilotAccessScreen).props.user.uid).toBe('uid-ficticio-2');
   });
 
   it('contiene el rechazo asíncrono sin impedir login ni autenticación posterior', async () => {

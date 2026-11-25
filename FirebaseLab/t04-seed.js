@@ -28,6 +28,7 @@ const auth = getAuth(app);
 connectAuthEmulator(auth, T04_AUTH_URL);
 try {
   const { user } = await createUserWithEmailAndPassword(auth, '90000004@admin.com', 'T04-Admin-Local!');
+  const pilot = r03 ? (await createUserWithEmailAndPassword(auth, 'piloto@burrito.invalid', 'Piloto-Lab-2026!')).user : null;
   const now = Date.now();
   const today = getLimaDateString(new Date(now));
   const tomorrow = getLimaDateString(new Date(now + 86400000));
@@ -53,7 +54,7 @@ try {
       } : {}),
       ...(r03 ? {
         busOperativo: 'EAP-439',
-        pilotos: { 'piloto-ficticio': true },
+        pilotos: { [pilot.uid]: true },
         ubicacion_buses: { 'EAP-439': { isActive: false }, 'T04-101': { isActive: false }, 'T04-202': { isActive: false } },
       } : {}),
       asignaciones: {
@@ -72,6 +73,7 @@ try {
   });
   console.log(`${r03 ? 'R03' : r02 ? 'R02' : 'T04'}: datos ficticios listos. Lima: hoy ${today}; mañana ${tomorrow}; histórico ${yesterday}.`);
   console.log('CENTRAL: DNI 90000004 / T04-Admin-Local!');
+  if (pilot) console.log(`PILOTO: piloto@burrito.invalid / Piloto-Lab-2026! (UID: ${pilot.uid})`);
 } finally {
   await deleteApp(app);
   await environment.cleanup();

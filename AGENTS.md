@@ -90,6 +90,18 @@ para cambios reales; una inferencia no constituye una verificación.
 
 ### Trabajo colaborativo
 
+- **Operaciones del propietario:** todas las operaciones Git corresponden al
+  propietario. El agente entrega los comandos necesarios para que él las realice.
+- **Pruebas manuales:** el agente no inicia ni opera emuladores Android, Metro ni
+  servidores destinados a pruebas manuales; tampoco interactúa con interfaces,
+  simula pulsaciones, introduce credenciales, genera APK o AAB ni instala
+  aplicaciones. Entrega los comandos necesarios al propietario, quien realiza
+  personalmente esas operaciones.
+- Limitá las pruebas automatizadas a las directamente afectadas y evitá
+  exploraciones y validaciones redundantes. Esta regla prevalece sobre los
+  listados de suites generales en los `AGENTS.md` subordinados.
+- Reutilizá obligatoriamente la identidad visual y los componentes existentes
+  del producto al modificar o crear interfaces.
 - Seguir la [preparación del flujo](docs/engineering/workflow.md#preparación-de-una-tarea)
   y la [revisión humana e integración](docs/engineering/verification-and-closure.md#revisión-humana-e-integración-del-pr).
   Si no hay acceso al remoto o no están autorizadas las operaciones, informar el bloqueo.

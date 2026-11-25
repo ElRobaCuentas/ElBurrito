@@ -2,6 +2,8 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
+def pilotLab = providers.gradleProperty('pilotLab').orNull == 'true'
+
 project.ext.vectoricons = [
     iconFontNames: ['MaterialCommunityIcons.ttf']
 ]
@@ -16,7 +18,7 @@ def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
 def keystorePropertiesFile = rootProject.file('keystore.properties')
 def keystoreProperties = new Properties()
-if (keystorePropertiesFile.exists()) {
+if (!pilotLab && keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
@@ -25,12 +27,21 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.burritodriverapp"
+    buildFeatures { buildConfig true }
     defaultConfig {
         applicationId "com.burritodriverapp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
+        buildConfigField 'boolean', 'PILOT_LAB', "${pilotLab}"
+        if (pilotLab) {
+            applicationIdSuffix '.lab'
+            resValue 'string', 'google_app_id', '1:123456789:android:0000000000000000'
+            resValue 'string', 'google_api_key', 'demo-api-key'
+            resValue 'string', 'project_id', 'demo-el-burrito-i03i04'
+            resValue 'string', 'firebase_database_url', 'https://demo-el-burrito-i03i04.firebaseio.com'
+        }
     }
 
     signingConfigs {
@@ -41,7 +52,7 @@ android {
             keyPassword 'android'
         }
         release {
-            if (keystorePropertiesFile.exists()) {
+            if (!pilotLab && keystorePropertiesFile.exists()) {
                 storeFile file(keystoreProperties['MYAPP_RELEASE_STORE_FILE'])
                 storePassword keystoreProperties['MYAPP_RELEASE_STORE_PASSWORD']
                 keyAlias keystoreProperties['MYAPP_RELEASE_KEY_ALIAS']
@@ -49,6 +60,8 @@ android {
             }
         }
     }
+
+    if (pilotLab) sourceSets.debug.manifest.srcFile 'src/lab/AndroidManifest.xml'
 
     buildTypes {
         debug {
@@ -73,5 +86,9 @@ dependencies {
     }
 }
 
-apply plugin: 'com.google.gms.google-services'
-apply plugin: 'com.google.firebase.crashlytics'
+if (pilotLab) {
+    androidComponents.beforeVariants(androidComponents.selector().withBuildType('release')) { it.enable = false }
+} else {
+    apply plugin: 'com.google.gms.google-services'
+    apply plugin: 'com.google.firebase.crashlytics'
+}

@@ -7,8 +7,8 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import auth, { FirebaseAuthTypes } from '@react-native-firebase/auth';
 
-import { SendCoordinates } from './screen/SendCoordinates';
-import { LoginDriverScreen } from './screen/LoginDriverScreen';
+import { PilotAccessScreen } from './screen/PilotAccessScreen';
+import { initializePilotAuth, isPilotLab } from './services/pilotAccess';
 import { COLORS } from './shared/theme/colors';
 import crashlytics from '@react-native-firebase/crashlytics';
 
@@ -25,10 +25,11 @@ export const DriverApp = () => {
   const [user, setUser] = useState<FirebaseAuthTypes.User | null>(null);
 
   useEffect(() => {
+    initializePilotAuth();
     const subscriber = auth().onAuthStateChanged((currentUser) => {
       setUser(currentUser);
       setInitializing(false);
-      syncCrashlyticsUser(currentUser?.uid ?? null);
+      if (!isPilotLab) syncCrashlyticsUser(currentUser?.uid ?? null);
     });
     return subscriber;
   }, []);
@@ -41,20 +42,10 @@ export const DriverApp = () => {
     );
   }
 
-  if (!user) {
-    return (
-      <SafeAreaProvider>
-        <SafeAreaView style={styles.safeArea}>
-          <LoginDriverScreen />
-        </SafeAreaView>
-      </SafeAreaProvider>
-    );
-  }
-
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safeArea}>
-        <SendCoordinates driverDni={user.email?.split('@')[0] || ''} />
+        <PilotAccessScreen key={user?.uid ?? 'setup'} user={user} />
       </SafeAreaView>
     </SafeAreaProvider>
   );
