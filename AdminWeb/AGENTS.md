@@ -169,6 +169,19 @@ Consultar la [política y secuencia](../docs/engineering/versioning-and-releases
 y los [comandos de producción](README.md#migraciones-y-publicación-en-producción).
 No versionar `.env` (gitignored).
 
+### 5.12 Proyección de PILOTO (aprobada, pendiente)
+
+ADR-032 aprobó `/directorioPiloto/{busId}/{fechaLima}/{asignacionId}` con solo
+`nombreVisible`, pero CENTRAL todavía no la escribe. `/asignaciones` sigue siendo
+la fuente de verdad; el directorio será una proyección derivada que debe
+actualizarse en el mismo `update()` multirruta que la asignación (altas,
+cancelaciones, renombres y conflictos). La atomicidad cubre las rutas enviadas,
+no la lectura previa; la operación asume un único escritor administrativo.
+
+No implementes esta proyección, ni escribas `publicacionPiloto` o `/pilotos`,
+sin una tarea explícita. Esas configuraciones se aprovisionan manualmente en
+Firebase Console y la candidata de reglas no está desplegada.
+
 ---
 
 ## 6. Verificación

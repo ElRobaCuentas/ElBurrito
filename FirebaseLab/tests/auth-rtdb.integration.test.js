@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { deleteApp, initializeApp } from 'firebase/app';
@@ -18,6 +17,7 @@ import {
   equalTo,
   get,
   getDatabase,
+  goOffline,
   orderByChild,
   push,
   query,
@@ -28,15 +28,13 @@ import {
 } from 'firebase/database';
 import {
   DATABASE_URL,
-  HOST,
+  PILOTO_RULES_FILE,
   PROJECT_ID,
-  ROOT,
   checkEmulators,
   loadConfiguration,
 } from '../lab.js';
 
-const RULES_FILE = path.join(ROOT, 'rules', 'i03-i04.rules.json');
-const RULES_SHA256 = '0BFAC5C2D900F6900B3E975D6CEFA7A34DBC38DCF6929A4D5C4FD2BA283359C2';
+const RULES_SHA256 = '5026E145273162185B8A3512503C572AA3C7523644C614AC00F5F759E538A1DA';
 const PASSWORD = 'B1-Ficticio-2026!';
 const ADMIN = { email: '90000001@admin.invalid' };
 const DRIVER_A = { dni: '31000001', email: '31000001@conductor.com' };
@@ -52,7 +50,7 @@ const clients = {};
 const expected = {};
 
 async function rulesHash() {
-  return createHash('sha256').update(await readFile(RULES_FILE)).digest('hex').toUpperCase();
+  return createHash('sha256').update(await readFile(PILOTO_RULES_FILE)).digest('hex').toUpperCase();
 }
 
 function createClient(name, withAuth = true) {
@@ -127,7 +125,7 @@ before(async () => {
     database: {
       host: config.emulators.database.host,
       port: config.emulators.database.port,
-      rules: await readFile(RULES_FILE, 'utf8'),
+      rules: await readFile(PILOTO_RULES_FILE, 'utf8'),
     },
   });
 
@@ -165,7 +163,7 @@ before(async () => {
         [expected.driverAUid]: DRIVER_A.dni,
       },
       buses: {
-        [BUS_ID]: { placa: 'B1-001', activo: true },
+        [BUS_ID]: { placa: 'B1-001', activo: true, publicacionPiloto: { modo: 'legado' } },
       },
       ubicacion_buses: {
         [BUS_ID]: { lat: -12.05, lng: -77.05, isActive: true, actualizadoEn: 1 },
@@ -383,4 +381,56 @@ test('B1.7 - Logout real invalida la sesión del estudiante', async () => {
     get(ref(clients.student.db, '/choferes')),
     'Sin sesión no debe leer conductores.',
   );
+});
+
+test('B1.8 - Cuenta técnica publica y detiene en su bus; revocar la titularidad conserva Auth', async () => {
+  const pilot = createClient('pilot');
+  try {
+    const email = `piloto-b1-${randomUUID()}@example.invalid`;
+    const uid = await ensureAccount(pilot, email);
+    const user = await login(pilot, email, uid);
+    const token = await user.getIdToken();
+    const busId = 'BUS-B1-T03';
+    const binding = `/pilotos/${uid}`;
+    const directory = `/directorioPiloto/${busId}/${TODAY}`;
+    const location = `/ubicacion_buses/${busId}`;
+    const otherLocation = `/ubicacion_buses/${BUS_ID}`;
+    const publication = {
+      latitude: -12.05, longitude: -77.05, heading: 90, speed: 8, timestamp: 1795536000000, isActive: true,
+    };
+    const stop = { isActive: false };
+    const roster = { 'asig-tecnica-b1': { nombreVisible: 'Conductor Ficticio' } };
+
+    await environment.withSecurityRulesDisabled(async context => {
+      await context.database(DATABASE_URL).ref('/').update({
+        [binding.slice(1)]: { busId },
+        [`buses/${busId}`]: { activo: true, publicacionPiloto: { modo: 'tecnico', uid } },
+        [directory.slice(1)]: roster,
+        [location.slice(1)]: stop,
+      });
+    });
+
+    assert.deepEqual((await get(ref(pilot.db, binding))).val(), { busId });
+    assert.deepEqual((await get(ref(pilot.db, directory))).val(), roster);
+    await update(ref(pilot.db, location), publication);
+    assert.deepEqual((await get(ref(clients.public.db, location))).val(), publication);
+    await update(ref(pilot.db, location), stop);
+    assert.deepEqual((await get(ref(clients.public.db, location))).val(), { ...publication, ...stop });
+
+    const otherBefore = (await get(ref(clients.public.db, otherLocation))).val();
+    await expectPermissionDenied(update(ref(pilot.db, otherLocation), publication), 'PILOTO no debe publicar en otro bus.');
+    assert.deepEqual((await get(ref(clients.public.db, otherLocation))).val(), otherBefore);
+
+    await update(ref(clients.admin.db, `/buses/${busId}/publicacionPiloto`), { uid: null });
+    await expectPermissionDenied(get(ref(pilot.db, binding)), 'El vínculo del titular revocado deja de ser legible.');
+    await expectPermissionDenied(get(ref(pilot.db, directory)), 'El titular revocado pierde acceso al directorio.');
+    await expectPermissionDenied(update(ref(pilot.db, location), publication), 'El titular revocado no puede publicar.');
+    await expectPermissionDenied(update(ref(pilot.db, location), stop), 'El titular revocado tampoco puede publicar la parada.');
+    assert.equal(pilot.auth.currentUser.uid, uid);
+    assert.equal(await pilot.auth.currentUser.getIdToken(), token);
+    assert.deepEqual((await get(ref(clients.public.db, location))).val(), { ...publication, ...stop });
+  } finally {
+    goOffline(pilot.db);
+    await closeClient(pilot);
+  }
 });

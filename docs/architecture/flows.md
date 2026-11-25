@@ -151,10 +151,69 @@ createAsignacion:
 createAdmin:
     Auth temporal (${dni}@admin.com)
     → /administradores/{uid}
+
+Provisión manual (Consola; todavía no hay pantalla):
+    /pilotos/{uid} = { busId }
+    /buses/{busId}/publicacionPiloto =
+        { modo: "tecnico", uid } | { modo: "legado" }
+
+Proyección diaria (aprobada; pendiente T04):
+    update() multirruta de /asignaciones/{pushId} y
+    /directorioPiloto/{busId}/{fechaLima}/{asignacionId}
 ```
 
 Los payloads completos, reglas e índices están en `firebase-schema.md`. Las
 validaciones y limitaciones del panel están en §3.1.
+
+`/asignaciones` es la fuente de verdad administrativa. El directorio es una
+proyección derivada que solo contiene `nombreVisible`; si divergen, prevalece
+la asignación. Las operaciones que tocan ambas rutas deben usar un `update()`
+multirruta: RTDB guarda todas las rutas enviadas o ninguna, pero no protege la
+lectura previa. La operación asume un único escritor administrativo a la vez;
+es una condición operativa, no una garantía de reglas (ADR-032).
+
+### 5.7 Autenticación y publicación de PILOTO (modelo aprobado)
+
+Estado: aprobado en ADR-032 y validado solo como contrato de reglas en
+FirebaseLab. El cliente actual sigue usando el login legado por DNI; la
+autenticación técnica, el PIN, el directorio y la nueva interfaz no están
+implementados.
+
+```text
+Arranque
+    → Firebase Auth (cuenta técnica del dispositivo)
+    → PIN local de 4 dígitos (pendiente; funciona sin red)
+    → /pilotos/{uid} = { busId }
+    → /directorioPiloto/{busId}/{fechaLima}
+    → nombres visibles del día
+
+INICIAR
+    → mismo motor de tracking, sin cambios
+    → updateBusLocation() → /ubicacion_buses/{busId}
+
+DETENER
+    → stopBusService() → isActive:false
+```
+
+- El PIN se valida en el dispositivo, no se envía a RTDB y no sustituye la
+  sesión de Firebase Auth. Debe usar almacenamiento seguro y limitar intentos;
+  el mecanismo concreto se decide en T06.
+- «BLOQUEAR APP» vuelve al PIN sin `signOut()`, solo cuando la detención local
+  terminó. Detener el recorrido y cerrar sesión siguen siendo acciones
+  distintas (ADR-026).
+- La autorización de publicación depende de `publicacionPiloto`. El modo
+  `legado` admite a un conductor indexado que no esté en `/pilotos`; el modo
+  `tecnico` exige que `publicacionPiloto/uid` y `/pilotos/{uid}/busId`
+  coincidan con el bus. El payload de tracking no cambia.
+- La revocación retira `publicacionPiloto/uid` manteniendo `modo: "tecnico"` y
+  deshabilita la cuenta Auth. RTDB rechaza lecturas del vínculo y del
+  directorio, publicación y parada aunque el token anterior siga vigente. El
+  vínculo `/pilotos` se conserva para evitar el fallback legado.
+- Un día sin asignaciones elegibles se representa por ausencia del nodo de
+  fecha. Una lectura autorizada con `exists() === false` significa «sin
+  conductores»; un error de permisos o conexión no es un día vacío.
+- Durante la transición conviven el APK legado y las cuentas técnicas. Cada bus
+  preexistente necesita un modo explícito antes de desplegar las reglas nuevas.
 
 ## 6. Componentes Principales
 
@@ -171,6 +230,10 @@ pertenecen al README de cada aplicación; esta tabla es el mapa de arquitectura.
 | `src/screen/SendCoordinates.tsx` | Asignación diaria, permisos, foreground service, GPS, heartbeat, watchdog, debug |
 | `src/services/firebase_service.ts` | `updateBusLocation()` y `stopBusService()` contra RTDB |
 | `src/shared/utils/timeout.ts` | Helper con timeout para lecturas RTDB |
+
+El modelo técnico de ADR-032 todavía no agrega componentes: no existen pantallas
+de PIN, servicios de directorio ni autenticación técnica en el código actual.
+Esta tabla inventaría lo implementado.
 
 ### CENTRAL (AdminWeb)
 
@@ -238,6 +301,13 @@ servidor propio ni una API intermedia.
 > **CENTRAL** usa Firebase Auth para login y alta de cuentas, y RTDB para
 > `/choferes`, `/buses`, `/asignaciones`, `/choferes_uids` y
 > `/administradores`.
+
+> **Modelo aprobado, pendiente (ADR-032):** PILOTO leerá `/pilotos/{uid}` y una
+> fecha de `/directorioPiloto/{busId}`, y su escritura de tracking dependerá de
+> `/buses/{busId}/publicacionPiloto` (modo `legado` o `tecnico`). CENTRAL deberá
+> mantener el directorio con actualizaciones multirrutas. Nada de esto está
+> implementado en el cliente; solo existen las reglas candidatas en
+> FirebaseLab.
 
 > **Identidad y diagnóstico (I11):** `DriverApp.tsx` solicita
 > `setUserId(uid)` cuando Firebase Auth entrega un usuario y `setUserId('')`

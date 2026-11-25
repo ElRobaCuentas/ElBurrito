@@ -10,7 +10,11 @@ export const PROJECT_ID = 'demo-el-burrito-i03i04';
 export const HOST = '127.0.0.1';
 const PORTS = { auth: 9099, database: 9000, hub: 4400, logging: 4500 };
 export const DATABASE_URL = `http://${HOST}:${PORTS.database}/?ns=${PROJECT_ID}`;
-const REGRESSION_TEST_FILES = 'tests/rules.test.js tests/i03-choferes.test.js tests/i03-asignaciones.test.js tests/i04-comentarios.test.js';
+export const PILOTO_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-piloto.rules.json');
+const REGRESSION_TEST_FILES = [
+  'tests/rules.test.js', 'tests/i03-choferes.test.js', 'tests/i03-asignaciones.test.js',
+  'tests/i04-comentarios.test.js', 'tests/t03-piloto.test.js',
+].join(' ');
 const INTEGRATION_TEST_FILES = 'tests/auth-rtdb.integration.test.js';
 const TEST_FILES = {
   test: REGRESSION_TEST_FILES,

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  ROOT, PROJECT_ID, DATABASE_URL, loadConfiguration, checkEmulators,
+  PILOTO_RULES_FILE, PROJECT_ID, DATABASE_URL, loadConfiguration, checkEmulators,
 } from '../lab.js';
 
 const ADMIN_UID = 'uid-admin-ficticio';
@@ -45,13 +44,13 @@ const database = context => context.database(DATABASE_URL);
 before(async () => {
   const config = await loadConfiguration();
   await checkEmulators(config);
-  console.log(`Preflight I03 asignaciones OK: ${PROJECT_ID}; política acumulativa I03+I04.`);
+  console.log(`Preflight I03 asignaciones OK: ${PROJECT_ID}; candidata acumulativa I03+I04+T03.`);
   environment = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     database: {
       host: config.emulators.database.host,
       port: config.emulators.database.port,
-      rules: await readFile(path.join(ROOT, 'rules', 'i03-i04.rules.json'), 'utf8'),
+      rules: await readFile(PILOTO_RULES_FILE, 'utf8'),
     },
   });
   await environment.withSecurityRulesDisabled(async context => {
@@ -91,6 +90,9 @@ before(async () => {
         // Vínculos con tipo incorrecto.
         'asig-numerico': assignment(NUMERIC_DNI, 'BUS-4', TODAY),
         'asig-objeto': assignment(OBJECT_DNI, 'BUS-4', TODAY),
+      },
+      buses: {
+        'BUS-1': { publicacionPiloto: { modo: 'legado' } },
       },
       ubicacion_buses: {
         'BUS-1': { isActive: false, lat: 0, lng: 0 },
@@ -311,7 +313,7 @@ test('T21 - Administrador comprueba asignaciones antes de eliminar un bus', asyn
   ]);
 });
 
-test('T22 - /ubicacion_buses conserva sus permisos originales', async () => {
+test('T22 - /ubicacion_buses conserva lectura pública, escritura admin y escritura legada en bus preparado', async () => {
   const admin = database(environment.authenticatedContext(ADMIN_UID));
   const driver = database(environment.authenticatedContext(CARLOS_UID));
   const student = database(environment.authenticatedContext(STUDENT_UID));

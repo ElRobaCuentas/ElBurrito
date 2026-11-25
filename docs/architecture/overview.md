@@ -2,9 +2,10 @@
 
 Documento de la arquitectura implementada del Ecosistema El Burrito. Describe
 componentes, responsabilidades, comunicación, estado local, ciclo de vida del
-tracking y límites observables. Los contratos completos de datos viven en
-`firebase-schema.md`; las decisiones y su razonamiento, en `../adr/README.md`; la
-evidencia histórica, en `../diagnostics/resolved-bugs/`.
+tracking y límites observables. Cuando una decisión aprobada todavía no tiene
+implementación, se marca explícitamente como pendiente. Los contratos completos
+de datos viven en `firebase-schema.md`; las decisiones y su razonamiento, en
+`../adr/README.md`; la evidencia histórica, en `../diagnostics/resolved-bugs/`.
 
 ## Índice
 
@@ -63,7 +64,7 @@ un servidor de aplicación propio que opaque estas operaciones.
 
 | Aplicación | Rol | Función principal | Identidad | Autorización |
 |-----------|-----|-------------------|-----------|--------------|
-| PILOTO | **Conductor** | Capturar GPS, mantener presencia y escribir tracking en RTDB | DNI + contraseña | Sesión de conductor y reglas RTDB |
+| PILOTO | **Conductor** | Capturar GPS, mantener presencia y escribir tracking en RTDB | DNI + contraseña (legado); cuenta técnica + PIN (aprobado, pendiente) | Sesión de conductor y reglas RTDB; `/pilotos` y `publicacionPiloto` en la candidata T03 |
 | El Burrito | **Consumidor** (estudiante) | Leer tracking y renderizar el mapa; gestionar perfil y feedback | Email/contraseña o Google Sign-In | Sesión de estudiante y reglas por UID |
 | CENTRAL | **Administración** | Gestionar conductores, buses, asignaciones y administradores | DNI + contraseña | Nodo `/administradores/{uid}` |
 | Firebase RTDB | **Bus y almacén** | Sincronizar tracking y configuración | — | Reglas de seguridad |
@@ -73,12 +74,19 @@ La autenticación demuestra una identidad; la autorización decide qué puede
 hacer esa identidad. El rol no se deduce del email ni del UID: se deriva del
 nodo administrativo, del índice de conductores o de las reglas de cada path.
 
+El modelo técnico de PILOTO aprobado en ADR-032 separa la cuenta del
+dispositivo de la persona, agrega un PIN local y acota la publicación por placa
+con `/pilotos` y `publicacionPiloto`. Está validado como reglas candidatas en
+FirebaseLab, pero el cliente sigue operando con el modelo legado; ver §3.
+
 ### Operaciones entre componentes
 
 | Origen | Operación | Destino |
 |--------|-----------|---------|
 | PILOTO | Escribe posición y `isActive` del recorrido | `/ubicacion_buses/{busId}` |
 | PILOTO | Lee perfil y asignación diaria | `/choferes/{dni}`, `/asignaciones` |
+| PILOTO (aprobado, pendiente) | Lee vínculo técnico y directorio diario | `/pilotos/{uid}`, `/directorioPiloto/{busId}/{fechaLima}` |
+| CENTRAL (aprobado, pendiente) | Mantiene la proyección diaria junto con la asignación | `/asignaciones/{pushId}`, `/directorioPiloto/...` en un solo `update()` |
 | PILOTO | Consulta estado de conexión para el respaldo I08 | `.info/connected` |
 | El Burrito | Escucha la colección completa | `/ubicacion_buses` |
 | El Burrito | Lee y actualiza perfil | `/usuarios/{uid}` |
@@ -144,6 +152,31 @@ CERRAR SESIÓN es una acción separada de DETENER RECORRIDO: no escribe
 detenido o en la tarjeta de error de asignación; durante un recorrido activo se
 muestra DETENER, no CERRAR SESIÓN. La separación de responsabilidades está en
 ADR-026.
+
+### Modelo técnico aprobado (no implementado)
+
+ADR-032 define el reemplazo del login por DNI. Ninguna de estas piezas existe
+todavía en el cliente; el APK actual conserva el flujo anterior.
+
+- **Cuenta técnica por dispositivo** con UID titular único por bus. El vínculo
+  `/pilotos/{uid}` contiene solo `{ busId }` y se aprovisiona manualmente desde
+  Firebase Console.
+- **PIN local de cuatro dígitos**, independiente de Firebase Auth, validado sin
+  red y con almacenamiento seguro. «BLOQUEAR APP» vuelve al PIN sin `signOut()`,
+  solo después de detener el recorrido local.
+- **Lectura acotada del día:** `/directorioPiloto/{busId}/{fechaLima}` entrega
+  solo nombres visibles. Un día sin asignaciones es un nodo ausente; un error de
+  permisos o conexión no equivale a «sin conductores».
+- **Publicación por placa:** `/buses/{busId}/publicacionPiloto` define
+  `legado` o `tecnico`. El modo legado admite a un conductor indexado que no esté
+  en `/pilotos`; el técnico exige coincidencia entre el UID publicado y el
+  vínculo. El payload de `updateBusLocation()` y `stopBusService()` no cambia.
+- **Revocación manual:** retirar `publicacionPiloto/uid`, mantener
+  `modo: "tecnico"` y deshabilitar la cuenta Auth. RTDB corta el acceso con el
+  token anterior; el PIN no se revoca remotamente.
+- **Compatibilidad:** las cuentas `${dni}@conductor.com` y `/choferes_uids`
+  siguen vigentes durante la transición. Cada bus preexistente necesita un modo
+  explícito antes de desplegar las reglas nuevas.
 
 La estructura de archivos relevante está centralizada en §6.
 
@@ -221,6 +254,12 @@ Límites de la operación administrativa:
 - Las asignaciones nuevas no registran horarios. Los registros históricos con
   `turnos`/`horaInicio`/`horaFin` se conservan sin migrar y no habilitan ni
   bloquean el tracking (ADR-031).
+- `/asignaciones` sigue siendo la fuente de verdad. La proyección
+  `/directorioPiloto` está aprobada pero todavía no se genera: su mantenimiento
+  con `update()` multirruta y escritor administrativo único pertenece a T04
+  (ADR-032).
+- `publicacionPiloto` y `/pilotos` se aprovisionan manualmente en Consola;
+  CENTRAL aún no los escribe ni ofrece una pantalla para hacerlo.
 
 La estructura de archivos relevante está centralizada en §6.
 
@@ -362,6 +401,10 @@ La estructura de archivos relevante está centralizada en §6.
 ### 5.6 Flujo administrativo
 
 [Consultar sección](flows.md#56-flujo-administrativo).
+
+### 5.7 Autenticación y publicación de PILOTO (modelo aprobado)
+
+[Consultar sección](flows.md#57-autenticación-y-publicación-de-piloto-modelo-aprobado).
 
 ## 6. Componentes Principales
 

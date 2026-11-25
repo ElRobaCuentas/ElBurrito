@@ -39,6 +39,11 @@ index.js → DriverApp.tsx (auth gate)
 La app consulta `/asignaciones` y escribe en `/ubicacion_buses/{busId}`. Ciclo
 completo: `../docs/architecture/tracking.md` §8; payloads: `../docs/architecture/firebase-schema.md`.
 
+El modelo aprobado en ADR-032 (cuenta técnica, PIN local, `/pilotos`,
+`publicacionPiloto` y `/directorioPiloto`) **no está implementado**. No asumas
+esas rutas, pantallas ni servicios en el código actual ni los agregues sin una
+tarea explícita; el login vigente sigue siendo el legado por DNI.
+
 Ciclo: login → `loadAssignment()` → `startProcess` → permisos Android →
 `BackgroundJob.start` → `locationTask` → `updateBusLocation` → `stopProcess`.
 
@@ -104,6 +109,9 @@ Ciclo: login → `loadAssignment()` → `startProcess` → permisos Android →
   (`import auth from '@react-native-firebase/auth'`). El `import()` dinámico en
   `stopProcess` se eliminó al separar el logout en un botón independiente. No
   revertir a import dinámico.
+- No implementes la cuenta técnica ni el PIN de ADR-032 sin una tarea
+  explícita. El modelo está aprobado y sus reglas candidatas validadas en
+  FirebaseLab, pero el cliente no lo usa todavía.
 
 ### 4.8 Marcadores de historial
 

@@ -57,8 +57,10 @@ normalizan en la recepción según las reglas I06 descritas en §3.
 | `/ubicacion_buses/{placa}` | Placa | `ABC-123` |
 | `/choferes/{dni}` | DNI | `12345678` |
 | `/choferes_uids/{uid}` | Auth UID | `1u7VkXlh0ZaqE2ysbf024i2QXPo1` |
+| `/pilotos/{uid}` | Auth UID de la cuenta técnica | `tEcN1c0A7xQ2` |
 | `/buses/{placa}` | Placa | `ABC-123` |
 | `/asignaciones/{pushId}` | Push ID | `-Nx9aBcDeFgHiJkLmNoP` |
+| `/directorioPiloto/{busId}/{fechaLima}/{asignacionId}` | Placa, fecha y push ID | `ABC-123/2026-11-24/-Nx9aBc...` |
 | `/usuarios/{uid}` | Auth UID | `abc123def456uid` |
 | `/comentarios/{pushId}` | Push ID | `-Ny8GhIjKlMnOpQrStUv` |
 | `/administradores/{auth.uid}` | Auth UID | `jDhveoruZpgX5ZksfrWd5qcrDcp1` |
@@ -106,6 +108,23 @@ emitió. `stopBusService()` escribe únicamente `isActive: false`: no borra
 coordenadas ni renueva `timestamp`. Al crear un bus, CENTRAL escribe
 `{ "isActive": false }` como marcador de existencia.
 
+**Autorización de escritura (modelo aprobado; candidata T03).** Las reglas de
+producción conservan la concesión legada: cualquier conductor indexado en
+`/choferes_uids` puede escribir cualquier placa (ADR-023). La candidata T03
+reemplaza esa concesión en el padre por una escritura evaluada por placa:
+
+- `publicacionPiloto/modo === 'legado'`: exige que el bus no tenga
+  `publicacionPiloto/uid`, que el UID esté en `/choferes_uids` y que no exista
+  en `/pilotos`.
+- `publicacionPiloto/modo === 'tecnico'`: exige
+  `publicacionPiloto/uid === auth.uid` y
+  `/pilotos/{auth.uid}/busId === $busId`.
+- El administrador conserva la escritura del padre y la lectura sigue pública.
+
+El payload no cambia: `updateBusLocation()` y `stopBusService()` escriben las
+mismas claves, y las reglas no validan su contenido. El modelo aprobado y su
+estado se detallan en ADR-032.
+
 No existe `onDisconnect`. Una terminación anómala puede dejar `isActive: true`.
 El Burrito además oculta el bus cuando el `timestamp` alcanza el umbral de
 frescura (30 s en la implementación actual). Ninguna de estas señales demuestra
@@ -133,9 +152,13 @@ completo antes de actualizar el store:
 
 ## 4. Nodos de Administración
 
-CENTRAL es el único productor de estos nodos. PILOTO lee su perfil y su
-asignación; El Burrito no los consulta. Las escrituras descritas son operaciones
-de cliente: las reglas y sus límites se detallan en §9.
+En la implementación actual, CENTRAL es el único productor de los nodos
+administrativos. PILOTO lee su perfil legado o, en el modelo técnico aprobado,
+su vínculo y una fecha de su directorio; El Burrito no los consulta. En el
+modelo aprobado, `/pilotos` y `publicacionPiloto` se aprovisionan manualmente en
+Consola y `/directorioPiloto` será mantenido por la operación administrativa
+como proyección de `/asignaciones`. Las escrituras descritas son operaciones de
+cliente: las reglas y sus límites se detallan en §9.
 
 ### `/choferes/{dni}`
 
@@ -177,12 +200,47 @@ un conductor no le revoca la autorización de escritura en tracking.
 | `activo` | boolean | Bus habilitado; no borra tracking ni asignaciones |
 | `creadoEn` | number | Unix ms de creación |
 | `creadoPor` | string | UID del admin creador |
+| `publicacionPiloto` | object | Modo de publicación de PILOTO; aprobado, aún no escrito por CENTRAL |
 
 La placa se normaliza a mayúsculas. `createBus()` escribe primero el bus y
 después el marcador `/ubicacion_buses/{placa}` con `isActive: false`; no es
 atómico. `deleteBus()` ejecuta dos borrados RTDB separados. La protección
 contra borrar un bus con asignación activa/futura está en la pantalla
 (`hasActiveOrFutureBusAssignment`), no en las reglas ni dentro de `deleteBus()`.
+
+### `/buses/{placa}/publicacionPiloto`
+
+Modo de publicación del bus (ADR-032). Aprobado; CENTRAL todavía no lo escribe
+y el APK nuevo no lo consume. Se aprovisiona manualmente.
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `modo` | string | `legado` o `tecnico`; obligatorio y explícito |
+| `uid` | string | UID titular; admitido en `tecnico`, prohibido en `legado` |
+
+La candidata T03 valida `hasChildren(['modo'])` y que el modo sea uno de los dos
+valores. `legado` no admite `uid`. `tecnico` admite `uid` como string no vacío;
+sin `uid` sirve para revocar la titularidad, pero no autoriza publicación. Se
+rechazan campos adicionales. No hay valor por defecto: un bus sin
+`publicacionPiloto` no habilita ninguna escritura de tracking.
+
+### `/pilotos/{uid}`
+
+Vínculo entre una cuenta técnica de Firebase Auth y su bus (ADR-032). Aprobado;
+el cliente, el PIN y el aprovisionamiento automático no están implementados.
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `busId` | string | Placa del bus titular; único campo del contrato |
+
+`.read` solo se concede al propio UID cuando `busId` es string no vacío y el bus
+publica `modo: "tecnico"` con ese mismo UID. No existe `.write` de cliente: el
+vínculo se aprovisiona manualmente desde Consola. No contiene PIN, horarios,
+estado ni `_revision`. La unicidad «un UID titular por bus» se materializa en
+`publicacionPiloto/uid`; las reglas no impiden que dos vínculos apunten a la
+misma placa, pero solo el UID publicado puede publicar y leer el directorio de
+ese bus. Si un UID técnico quedara indexado por error en `/choferes_uids`, su
+presencia en `/pilotos` lo excluye de las ramas legadas.
 
 ### `/asignaciones/{pushId}`
 
@@ -238,6 +296,18 @@ hay migración ni normalización en CENTRAL, y PILOTO no consume esos campos.
 Pueden faltar `createdAt`/`createdBy`; la UI muestra `createdAt`
 condicionalmente y hoy no renderiza `createdBy`.
 
+**Proyección diaria (modelo aprobado).** `/asignaciones` sigue siendo la única
+fuente de verdad administrativa. El directorio de PILOTO es una proyección
+materializada de solo lectura y no una segunda fuente. Las altas, cancelaciones,
+renombres y conflictos deben enviar en un único `update()` multirruta todas las
+rutas afectadas de `/asignaciones` y `/directorioPiloto`; RTDB guarda todas o
+ninguna de las rutas enviadas. Esa atomicidad no protege la lectura previa ni
+evita que dos administradores calculen proyecciones incompatibles: la operación
+asume un único escritor administrativo a la vez, como condición operativa y no
+como garantía de reglas. No existe `_revision` ni recálculo en servidor. La
+generación y el mantenimiento de la proyección están pendientes (T04); hoy
+CENTRAL no escribe `/directorioPiloto`.
+
 **I08.** PILOTO valida al montar y al pulsar INICIAR con
 `orderByChild('choferId').equalTo(dni)` y la fecha Lima del momento. Una
 respuesta ausente, cancelada, duplicada, de otro conductor o inválida bloquea
@@ -245,6 +315,40 @@ el inicio. Si la consulta falla y `.info/connected` indica desconexión, puede
 continuar con un respaldo **en memoria** del mismo conductor/día; no persiste
 ni cubre cambios administrativos offline (ADR-028). `.info/connected` es una
 ruta especial del SDK, no un nodo de datos ni una confirmación de escritura.
+
+### `/directorioPiloto/{busId}/{fechaLima}/{asignacionId}`
+
+Proyección diaria mínima para PILOTO (ADR-032). Aprobada; su generación y
+consumo no están implementados.
+
+```json
+{
+  "directorioPiloto": {
+    "ABC-123": {
+      "2026-11-24": {
+        "-Nx9aBcDeFgHiJkLmNoP": { "nombreVisible": "Ana Ficticia" }
+      }
+    }
+  }
+}
+```
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `nombreVisible` | string | Único campo de la fila; no vacío |
+
+- `fechaLima` es `YYYY-MM-DD` en `America/Lima` y la clave de fila coincide con
+  el push ID de `/asignaciones`.
+- No se admiten DNI, UID, horarios, `activo`, `desde`, `hasta` ni `_revision`.
+- Un día sin asignaciones elegibles se representa por ausencia del nodo de
+  fecha; no por un objeto vacío. Una lectura autorizada con
+  `snapshot.exists() === false` significa «sin conductores»; un error de
+  permisos o conexión no es un día vacío.
+- El administrador lee y escribe el nodo. La cuenta técnica solo lee una fecha
+  concreta de su propio bus; no puede listar el directorio, leer otro bus ni
+  usar una fecha con formato inválido.
+- La fuente de verdad sigue siendo `/asignaciones`. Si la proyección diverge,
+  prevalece la asignación y la proyección debe repararse desde ella.
 
 ### `/administradores/{auth.uid}`
 
@@ -316,6 +420,10 @@ lectura permanece denegada.
 - I09 (restringir tracking al bus asignado) está postergada en `../planning/roadmap.md` §3.
 - `/ubicacion_burrito` es legacy: fuera de reglas y pendiente de limpieza en
   Consola. No se usa para tracking.
+- El modelo técnico de PILOTO (ADR-032) está aprobado, pero el cliente no está
+  implementado: no existen todavía autenticación por cuenta técnica, PIN local,
+  escritura de `/directorioPiloto` ni lectura del vínculo en la app. Solo están
+  implementadas y validadas las reglas candidatas en FirebaseLab.
 
 ### Compatibilidad
 
@@ -327,6 +435,11 @@ lectura permanece denegada.
 | `turnos` como objeto legacy | Se conserva sin normalizar; CENTRAL y PILOTO no lo consumen |
 | Asignación sin `createdAt`/`createdBy` | La UI tolera su ausencia; no hay migración masiva |
 | Perfil local persistido | Puede sobrevivir offline; no sustituye la fuente RTDB |
+| Bus sin `publicacionPiloto` | La candidata T03 rechaza toda escritura de tracking; el modo debe ser explícito |
+| Bus con APK legado | Requiere `publicacionPiloto: { "modo": "legado" }`; cualquier conductor indexado puede publicar en esa placa |
+| Cuenta técnica en `/pilotos` | Queda excluida de las ramas legadas de `/asignaciones` y `/choferes`; solo lee su vínculo y fechas de su bus |
+| Día sin asignaciones | Nodo de fecha ausente; una lectura autorizada con `exists() === false` significa «sin conductores» |
+| Directorio desactualizado | Prevalece `/asignaciones`; la proyección debe repararse desde ella |
 
 ### Operaciones parciales y concurrencia
 
@@ -344,6 +457,14 @@ lectura permanece denegada.
   `/asignaciones`. La concurrencia puede producir duplicados.
 - `createdBy` es auditoría, no seguridad: un cliente con permiso podría
   escribir un UID ajeno si las reglas lo admitieran.
+- Proyección diaria: la operación administrativa lee y luego escribe. El
+  `update()` multirruta es atómico para las rutas enviadas, pero no protege la
+  lectura previa ni serializa a dos administradores. No hay recálculo en
+  servidor ni `_revision`; la condición de escritor administrativo único es
+  operativa (ADR-032).
+- Revocación de dispositivo (candidata T03): retirar `publicacionPiloto/uid` y
+  deshabilitar la cuenta Auth son dos pasos manuales. RTDB corta el acceso con
+  el token anterior, pero el PIN local no se revoca remotamente.
 
 ### Persistencia y estado offline
 
@@ -386,11 +507,15 @@ esta auditoría.
 | Nivel | Fuente | Alcance |
 |-------|--------|---------|
 | **a. Contrato de datos** | Código de las tres apps | Rutas, campos, operaciones y validaciones de cliente |
-| **b. Candidata local** | `../../FirebaseLab/rules/i03-i04.rules.json` | Reglas de laboratorio; no es un espejo versionado de producción |
+| **b. Candidata local** | `../../FirebaseLab/rules/i03-i04-t03-piloto.rules.json` | Reglas de laboratorio; no es un espejo versionado de producción |
 | **c. Permisos efectivos** | Firebase Console | Fuente autoritativa; no inspeccionada en esta auditoría |
 
-La candidata local tiene SHA-256
-`0BFAC5C2D900F6900B3E975D6CEFA7A34DBC38DCF6929A4D5C4FD2BA283359C2`.
+La candidata vigente T03 (I03 + I04 + PILOTO técnico) tiene SHA-256
+`5026E145273162185B8A3512503C572AA3C7523644C614AC00F5F759E538A1DA`.
+La candidata histórica I03 + I04 sigue en
+`../../FirebaseLab/rules/i03-i04.rules.json` con SHA-256
+`0BFAC5C2D900F6900B3E975D6CEFA7A34DBC38DCF6929A4D5C4FD2BA283359C2`
+y ya no es la política de la regresión.
 FirebaseLab forma parte del monorepo; su laboratorio es independiente de las
 apps y no se ejecuta en producción. `../../FirebaseLab/firebase.json`
 apunta inicialmente a `database.rules.json`; la candidata completa es un
@@ -401,6 +526,14 @@ Corte histórico I03/I04 (03/11/2026): el usuario informó la publicación y
 validó operaciones reales; se habían aprobado 72/72 pruebas de reglas y la
 integración B2 en emuladores. Es evidencia histórica, no una lectura live de
 Firebase en esta fase. No hay volcado versionado de las reglas desplegadas.
+
+La candidata T03 aprobó 86/86 pruebas en emuladores: 13 casos T03, 8 de
+integración Auth + RTDB, 6 de control, 18 de conductores, 23 de asignaciones y
+18 de comentarios. Cubre convivencia de modos por placa, aislamiento entre
+buses, segundo UID, vínculo discordante, revocación con sesión activa,
+atomicidad multirruta, día ausente y permisos residuales. Esta validación
+acredita el contrato de reglas en FirebaseLab, no el despliegue ni el cliente.
+Las reglas de producción permanecen intactas.
 
 ### Autorización administrativa
 
@@ -417,7 +550,7 @@ existente puede crear otros desde AdminWeb.
 
 ### Autorización de conductores
 
-Predicado de tracking:
+Predicado legado de tracking (reglas de producción y modo `legado` de T03):
 
 ```
 root.child('choferes_uids').child(auth.uid).exists()
@@ -427,7 +560,21 @@ La regla de escritura de `/ubicacion_buses` admite conductores indexados o
 administradores. `choferes_uids` solo lo escribe un admin, así que un usuario
 no puede autoindexarse. El índice se escribe al final de `createChofer()`;
 si falla, la postura es fail-closed. La existencia en el índice no comprueba
-que el conductor esté activo ni asignado al bus.
+que el conductor esté activo, que sea titular del bus ni que tenga una
+asignación vigente.
+
+Predicado técnico (candidata T03):
+
+```
+root.child('buses').child($busId).child('publicacionPiloto/modo').val() === 'tecnico'
+&& root.child('buses').child($busId).child('publicacionPiloto/uid').val() === auth.uid
+&& root.child('pilotos').child(auth.uid).child('busId').val() === $busId
+```
+
+La rama legada de T03 exige `modo === 'legado'`, ausencia de `uid` en el bus,
+presencia en `/choferes_uids` y ausencia en `/pilotos`. La autenticación
+técnica y el PIN son estado de cliente aprobado, aún no implementado (ADR-032);
+las reglas solo reconocen el UID titular.
 
 ### Permisos por nodo
 
@@ -436,25 +583,37 @@ que el conductor esté activo ni asignado al bus.
 | `/usuarios/{uid}` | Solo dueño | Solo dueño | Perfil personal |
 | `/comentarios` | Denegada | Colección denegada; creación de hijo propio con rating 1–5 | I04; sin editar ni borrar |
 | `/administradores` | Admin existente | Admin existente | Primer admin por Consola; `PERMISSION_DENIED` se trata como sin rol |
-| `/asignaciones` | Admin; conductor indexado solo con consulta `choferId` propia | Solo admin | Sin listado general para conductor; `.indexOn: choferId` |
-| `/ubicacion_buses` | `true` | Conductor indexado o admin | Lectura pública; escritura no ligada a asignación |
-| `/choferes` | Colección solo admin; conductor indexado solo su DNI | Solo admin | El índice se consulta internamente |
+| `/asignaciones` | Admin; conductor legado solo con consulta `choferId` propia | Solo admin | Sin listado general; excluye UID en `/pilotos`; `.indexOn: choferId` |
+| `/ubicacion_buses` | `true` | Admin; conductor legado por placa o cuenta técnica titular | Lectura pública; escritura ligada a `publicacionPiloto` en la candidata T03 |
+| `/choferes` | Colección solo admin; conductor indexado solo su DNI | Solo admin | El índice se consulta internamente; excluye UID en `/pilotos` |
 | `/choferes_uids` | `false` | Solo admin | Índice uid→DNI; sin lectura de cliente |
 | `/buses` | Solo admin | Solo admin | Gestión exclusiva de administradores |
+| `/buses/{busId}/publicacionPiloto` | Admin | Admin | Modo explícito; no escrito por CENTRAL todavía |
+| `/pilotos/{uid}` | Solo el UID titular con vínculo y bus técnico válidos | Sin `.write` de cliente | Aprovisionamiento manual; contrato `{ busId }` |
+| `/directorioPiloto` | Admin; cuenta técnica solo una fecha de su bus | Admin | Proyección de `/asignaciones`; fila `{ nombreVisible }` |
+
+La fila de escritura de `/ubicacion_buses` describe la candidata T03. Las reglas
+de producción conservan la concesión legada en el padre, sin modo ni placa.
 
 ### Límites verificados
 
-1. **Tracking no ligado a asignación.** Cualquier conductor indexado o admin
-   puede escribir cualquier placa. Restringirlo a la asignación del día es
-   I09, postergada; no se agrega como tarea nueva.
+1. **Tracking no ligado a asignación.** En el modelo legado, cualquier
+   conductor indexado o admin puede escribir cualquier placa. En T03 la
+   escritura se acota por placa y modo, pero no se comprueba que el conductor
+   tenga una asignación vigente. Restringirlo a la asignación del día es I09,
+   postergada; no se agrega como tarea nueva.
 2. **Lectura pública de ubicaciones.** Cualquiera con la URL puede leer
    `/ubicacion_buses`.
 3. **Feedback abierto.** No hay rate limiting, moderación, límite de longitud
    ni lista cerrada de campos.
 4. **Desactivación sin cascada.** `activo: false` no cancela asignaciones, no
-   detiene tracking, no borra `/choferes_uids` y no revoca permisos.
-5. **Asignaciones no atómicas.** La exclusividad se valida antes de escribir;
-   no hay transacción ni restricción de unicidad en reglas.
+   detiene tracking, no borra `/choferes_uids` y no revoca permisos. Revocar un
+   dispositivo requiere retirar `publicacionPiloto/uid` y deshabilitar la cuenta
+   Auth por separado.
+5. **Asignaciones no atómicas en la operación actual.** La exclusividad se
+   valida antes de escribir; no hay transacción ni restricción de unicidad en
+   reglas. La proyección T03 usa multipath atómico para las rutas enviadas, pero
+   tampoco protege la lectura previa.
 6. **Administración parcial.** `deleteAdmin()` deja la cuenta Auth; crear un
    admin o conductor puede dejar cuentas huérfanas si falla una escritura
    posterior.
@@ -462,7 +621,27 @@ que el conductor esté activo ni asignado al bus.
    lo muestra.
 8. **Reglas locales no certificadas.** La candidata de FirebaseLab no prueba
    el estado desplegado; cambios remotos requieren nueva comprobación en
-   Console.
+   Console. Las reglas de producción permanecen intactas.
+9. **PIN local no verificable en servidor.** El PIN de cuatro dígitos es un
+   control de acceso al dispositivo, separado de Firebase Auth. No se transmite
+   ni se valida en RTDB; un clon de credenciales del dispositivo no es
+   detectable por este modelo.
+10. **Aprovisionamiento y revocación manuales.** No hay pantalla administrativa
+    para cuentas técnicas ni auditoría automática de instalaciones.
+11. **Directorio derivado sin recálculo en servidor.** `/asignaciones` es la
+    fuente de verdad; `/directorioPiloto` puede quedar desactualizado si falla
+    la operación administrativa. La reconstrucción es responsabilidad de la
+    operación (T04).
+12. **Concurrencia de la proyección.** La atomicidad multirruta no serializa a
+    dos administradores. El escritor administrativo único es una condición
+    operativa, no una garantía de reglas.
+13. **Prerrequisito de migración.** Antes de desplegar T03, cada bus
+    preexistente que siga usando el APK anterior necesita
+    `publicacionPiloto: { "modo": "legado" }`; sin modo explícito, la escritura
+    se rechaza.
+14. **Cliente pendiente.** La autenticación técnica, el PIN, el directorio y la
+    nueva interfaz de PILOTO no están implementados. Solo se validaron las
+    reglas candidatas en FirebaseLab.
 
 ### Antecedente S2
 
@@ -476,13 +655,13 @@ puntos. No se conserva como contrato vigente; sirve solo como antecedente.
 |-----------|----------|
 | `overview.md` | Propósito, flujo de datos, ciclo de tracking y topología |
 | `../diagnostics/troubleshooting.md` | Incidentes de persistencia, paths y tracking |
-| `../adr/README.md` | ADR-003, ADR-019, ADR-023 a ADR-028 y ADR-030 |
+| `../adr/README.md` | ADR-003, ADR-019, ADR-023 a ADR-028, ADR-030 y ADR-032 |
 | `../../AdminWeb/README.md` | Panel, auth admin y convenciones de correo |
 | `../../Driver/README.md` | Setup, permisos Android y tracking |
 | `../../User/README.md` | Setup, entorno y lectura de tracking |
 | `../planning/roadmap.md` | Fases y tareas post-MVP; I09 es una referencia, no un requisito actual |
 | `../diagnostics/resolved-bugs/` | Historial de bugs de RTDB y tracking |
-| `../../FirebaseLab/rules/i03-i04.rules.json` | Candidata local; no certifica producción |
+| `../../FirebaseLab/rules/i03-i04-t03-piloto.rules.json` | Candidata local vigente; no certifica producción |
 
 Firebase Console es la fuente autoritativa de las reglas efectivas. No existe
 un volcado versionado de producción en este repositorio. Un cambio de path o

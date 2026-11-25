@@ -66,6 +66,7 @@ funcionalidad planificada en implementada.
 | ADR-029 | Minimización de datos y Crashlytics | Vigente |
 | ADR-030 | Tolerancia a timestamps futuros | Vigente; integrada en `main`, validación física pendiente |
 | ADR-031 | Asignaciones sin horarios en CENTRAL | Vigente |
+| ADR-032 | Cuenta técnica de PILOTO, PIN local y directorio diario | Vigente; cliente pendiente |
 
 ## 4. Decisiones
 
@@ -194,6 +195,12 @@ funcionalidad planificada en implementada.
 ### ADR-031: Asignaciones sin horarios en CENTRAL
 
 [Consultar sección](adr-031.md#adr-031-asignaciones-sin-horarios-en-central).
+
+**[ADR-032: cuenta técnica y directorio de PILOTO](adr-032.md)**
+
+### ADR-032: Cuenta técnica de PILOTO, PIN local y directorio diario mínimo
+
+[Consultar sección](adr-032.md#adr-032-cuenta-técnica-de-piloto-pin-local-y-directorio-diario-mínimo).
 
 ## Referencias
 
