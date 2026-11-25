@@ -12,6 +12,7 @@ import {
 import { getLimaDateString, isDateOnOrAfter } from '../../../shared/utils/date';
 import { isValidDni, normalizeDni } from '../../../shared/utils/dni';
 import { createPilotDirectoryWriter } from './pilotDirectoryWriter';
+import { createMonthlyScheduleWriter } from './monthlySchedule';
 
 export interface Chofer {
   dni: string;
@@ -59,8 +60,10 @@ const BUSES_PATH = '/buses';
 const ASIGNACIONES_PATH = '/asignaciones';
 const ADMINISTRADORES_PATH = '/administradores';
 const pilotDirectory = createPilotDirectoryWriter(firebaseDatabase, () => getAuth().currentUser?.uid);
+const saveMonthlySchedule = createMonthlyScheduleWriter(firebaseDatabase, () => getAuth().currentUser?.uid);
 
 export const AdminService = {
+  saveMonthlySchedule,
   // ============================
   // GESTIÓN DE CHOFERES
   // ============================

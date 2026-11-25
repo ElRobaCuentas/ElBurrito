@@ -11,7 +11,9 @@
     "emulators": "node lab.js emulators",
     "b2": "node lab.js b2",
     "t04": "node lab.js t04",
-    "test:t04": "node lab.js t04-test"
+    "test:t04": "node lab.js t04-test",
+    "r02": "node lab.js r02",
+    "test:r02": "node lab.js r02-test"
   },
   "engines": {
     "node": ">=24.12.0"

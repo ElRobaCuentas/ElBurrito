@@ -10,7 +10,8 @@ import { initialsOf } from '../utils/format';
 import { SessionContext } from './SessionContext';
 
 const NAV_ITEMS: { to: string; label: string; icon?: IconName }[] = [
-  { to: '/', label: 'Asignaciones', icon: 'assignment' },
+  { to: '/', label: 'Programación mensual', icon: 'calendar' },
+  { to: '/asignaciones', label: 'Asignaciones legadas', icon: 'assignment' },
   { to: '/choferes', label: 'Conductores', icon: 'drivers' },
   { to: '/buses', label: 'Buses', icon: 'bus' },
   { to: '/admins', label: 'Administradores', icon: 'admins' },
@@ -18,10 +19,10 @@ const NAV_ITEMS: { to: string; label: string; icon?: IconName }[] = [
 ];
 
 const TITLES: Record<string, string> = {
-  '/': 'Asignaciones',
+  '/': 'Programación mensual',
   '/choferes': 'Conductores',
   '/buses': 'Buses',
-  '/asignaciones': 'Asignaciones',
+  '/asignaciones': 'Asignaciones legadas',
   '/admins': 'Administradores',
   '/pulso': 'PULSO',
 };

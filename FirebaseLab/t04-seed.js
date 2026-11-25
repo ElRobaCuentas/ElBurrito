@@ -5,7 +5,7 @@ import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } from 'firebase/auth';
 import { ref, set } from 'firebase/database';
-import { checkEmulators, DATABASE_URL, loadConfiguration, PILOTO_RULES_FILE, PROJECT_ID } from './lab.js';
+import { checkEmulators, DATABASE_URL, loadConfiguration, PILOTO_RULES_FILE, R01_RULES_FILE, PROJECT_ID } from './lab.js';
 import { getLimaDateString } from '../AdminWeb/src/shared/utils/date.ts';
 import { T04_AUTH_URL, T04_FIREBASE_CONFIG } from '../AdminWeb/src/shared/config/t04Emulators.ts';
 
@@ -13,8 +13,10 @@ const config = await loadConfiguration();
 await checkEmulators(config);
 assert.equal(T04_FIREBASE_CONFIG.databaseURL, DATABASE_URL);
 assert.equal(T04_AUTH_URL, `http://${config.emulators.auth.host}:${config.emulators.auth.port}`);
-const rules = await readFile(PILOTO_RULES_FILE, 'utf8');
-assert.equal(createHash('sha256').update(rules).digest('hex').toUpperCase(),
+const r02 = process.argv[2] === 'r02';
+assert.ok(process.argv.length === 2 || (process.argv.length === 3 && r02));
+const rules = await readFile(r02 ? R01_RULES_FILE : PILOTO_RULES_FILE, 'utf8');
+if (!r02) assert.equal(createHash('sha256').update(rules).digest('hex').toUpperCase(),
   '5026E145273162185B8A3512503C572AA3C7523644C614AC00F5F759E538A1DA');
 
 const environment = await initializeTestEnvironment({
@@ -40,9 +42,13 @@ try {
         '34000004': { nombre: 'Diego', apellidos: 'Paz', activo: false },
       },
       buses: {
-        'T04-101': { activo: true, publicacionPiloto: { modo: 'legado' } },
+        'T04-101': { activo: true, publicacionPiloto: r02 ? { modo: 'tecnico', uid: 'piloto-ficticio' } : { modo: 'legado' } },
         'T04-202': { activo: true, publicacionPiloto: { modo: 'legado' } },
       },
+      ...(r02 ? {
+        pilotos: { 'piloto-ficticio': { busId: 'T04-101' } },
+        ubicacion_buses: { 'T04-101': { isActive: false }, 'T04-202': { isActive: false } },
+      } : {}),
       asignaciones: {
         'ana-hoy': assignment('34000001', 'T04-101', today),
         'celia-conflicto-a': assignment('34000003', 'T04-101', tomorrow),

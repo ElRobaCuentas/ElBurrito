@@ -7,7 +7,7 @@ import {
   T04_AUTH_URL, T04_DATABASE_PORT, T04_FIREBASE_CONFIG, T04_HOST, T04_PROJECT,
 } from '../src/shared/config/t04Emulators.ts';
 
-export async function openT04Admin() {
+export async function openT04Admin(candidateMode: 't04' | 'r02' = 't04') {
   const request = { redirect: 'error', signal: AbortSignal.timeout(3000) } as const;
   const [authConfig, loadedRules] = await Promise.all([
     fetch(`${T04_AUTH_URL}/emulator/v1/projects/${T04_PROJECT}/config`, request),
@@ -17,9 +17,11 @@ export async function openT04Admin() {
   ]);
   assert.ok(authConfig.ok && loadedRules.ok, 'Inicie FirebaseLab con el modo T04.');
   assert.equal(typeof (await authConfig.json()).signIn?.allowDuplicateEmails, 'boolean');
-  const candidate = new URL('../../FirebaseLab/rules/i03-i04-t03-piloto.rules.json', import.meta.url);
+  const candidate = new URL(candidateMode === 'r02'
+    ? '../../FirebaseLab/rules/i03-i04-t03-r01-piloto.rules.json'
+    : '../../FirebaseLab/rules/i03-i04-t03-piloto.rules.json', import.meta.url);
   assert.deepEqual((await loadedRules.json()).rules, JSON.parse(await readFile(candidate, 'utf8')).rules,
-    'RTDB Emulator no tiene cargada la candidata T03.');
+    'RTDB Emulator no tiene cargada la candidata esperada.');
 
   const app = initializeApp(T04_FIREBASE_CONFIG, `t04-${crypto.randomUUID()}`);
   const auth = getAuth(app);
