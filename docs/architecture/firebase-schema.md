@@ -152,13 +152,12 @@ completo antes de actualizar el store:
 
 ## 4. Nodos de Administración
 
-En la implementación actual, CENTRAL es el único productor de los nodos
-administrativos. PILOTO lee su perfil legado o, en el modelo técnico aprobado,
-su vínculo y una fecha de su directorio; El Burrito no los consulta. En el
-modelo aprobado, `/pilotos` y `publicacionPiloto` se aprovisionan manualmente en
-Consola y `/directorioPiloto` será mantenido por la operación administrativa
-como proyección de `/asignaciones`. Las escrituras descritas son operaciones de
-cliente: las reglas y sus límites se detallan en §9.
+CENTRAL administra los nodos administrativos. PILOTO lee su perfil legado;
+la lectura de su vínculo y de una fecha del directorio pertenece al modelo
+técnico pendiente. En ese modelo, `/pilotos` y `publicacionPiloto` se
+aprovisionan manualmente. CENTRAL implementa la proyección T04 de
+`/asignaciones`, validada localmente y no desplegada. Las reglas y los datos de
+producción permanecen intactos; las reglas y sus límites se detallan en §9.
 
 ### `/choferes/{dni}`
 
@@ -172,10 +171,10 @@ cliente: las reglas y sus límites se detallan en §9.
 | `creadoPor` | string | UID del admin creador |
 
 `createChofer()` crea la cuenta Auth `${dni}@conductor.com` (contraseña = DNI)
-con una app temporal e `inMemoryPersistence`, escribe el perfil y por último
-el índice uid→DNI. **No es una transacción multi-ruta**: no hay rollback
-conjunto. La escritura del índice es la última y es fail-closed: si falla, el
-conductor existe pero no puede publicar tracking hasta repararlo.
+con una app temporal e `inMemoryPersistence`; después envía el perfil, el
+índice uid→DNI y los días afectados del directorio en un `update()` raíz.
+Auth y RTDB no forman una transacción: si falla la escritura RTDB después de
+crear la cuenta, puede quedar una cuenta Auth huérfana.
 
 Lectura: CENTRAL escucha la colección; el conductor indexado puede leer solo
 su propio `/choferes/{dni}`. No existe `deleteChofer`; desactivar solo cambia
@@ -202,11 +201,12 @@ un conductor no le revoca la autorización de escritura en tracking.
 | `creadoPor` | string | UID del admin creador |
 | `publicacionPiloto` | object | Modo de publicación de PILOTO; aprobado, aún no escrito por CENTRAL |
 
-La placa se normaliza a mayúsculas. `createBus()` escribe primero el bus y
-después el marcador `/ubicacion_buses/{placa}` con `isActive: false`; no es
-atómico. `deleteBus()` ejecuta dos borrados RTDB separados. La protección
-contra borrar un bus con asignación activa/futura está en la pantalla
-(`hasActiveOrFutureBusAssignment`), no en las reglas ni dentro de `deleteBus()`.
+La placa se normaliza a mayúsculas. `createBus()` escribe el bus, el marcador
+`/ubicacion_buses/{placa}` con `isActive: false` y los días afectados en un
+único `update()` raíz. `deleteBus()` envía ambos borrados y las proyecciones
+afectadas en otro multipath. La pantalla comprueba asignaciones activas de hoy
+o futuras y el escritor repite la guarda antes de eliminar; no es una regla
+de unicidad ni una transacción sobre la lectura previa.
 
 ### `/buses/{placa}/publicacionPiloto`
 
@@ -288,7 +288,8 @@ conductor ya tiene una asignación activa para la fecha. Es una validación
 previa del servicio, **no una garantía atómica ni una restricción de las
 reglas**: dos altas concurrentes podrían duplicar. No valida que el bus esté
 libre; varios conductores pueden compartir bus. `hasActiveOrFutureBusAssignment`
-solo protege el borrado de buses desde la pantalla.
+protege el borrado desde la pantalla y el escritor comprueba nuevamente antes
+de borrar.
 
 **Compatibilidad.** Los registros históricos pueden carecer de `turnos` o
 incluirlo como lista u objeto; algunos solo tienen `horaInicio`/`horaFin`. No
@@ -296,17 +297,14 @@ hay migración ni normalización en CENTRAL, y PILOTO no consume esos campos.
 Pueden faltar `createdAt`/`createdBy`; la UI muestra `createdAt`
 condicionalmente y hoy no renderiza `createdBy`.
 
-**Proyección diaria (modelo aprobado).** `/asignaciones` sigue siendo la única
-fuente de verdad administrativa. El directorio de PILOTO es una proyección
-materializada de solo lectura y no una segunda fuente. Las altas, cancelaciones,
-renombres y conflictos deben enviar en un único `update()` multirruta todas las
-rutas afectadas de `/asignaciones` y `/directorioPiloto`; RTDB guarda todas o
-ninguna de las rutas enviadas. Esa atomicidad no protege la lectura previa ni
-evita que dos administradores calculen proyecciones incompatibles: la operación
-asume un único escritor administrativo a la vez, como condición operativa y no
-como garantía de reglas. No existe `_revision` ni recálculo en servidor. La
-generación y el mantenimiento de la proyección están pendientes (T04); hoy
-CENTRAL no escribe `/directorioPiloto`.
+**Proyección diaria (T04).** `/asignaciones` sigue siendo la fuente de verdad;
+el directorio es derivado y no una segunda fuente. CENTRAL envía el cambio de
+origen y los días afectados en un único `update()` raíz. RTDB guarda todas o
+ninguna de las rutas enviadas, pero no protege la lectura previa. La cola
+serializa operaciones de una instancia; la condición de un único escritor
+administrativo entre sesiones es operativa, no una garantía de reglas. No hay
+`_revision` ni recálculo en servidor. Implementación validada localmente y no
+desplegada; PILOTO aún no consume el directorio.
 
 **I08.** PILOTO valida al montar y al pulsar INICIAR con
 `orderByChild('choferId').equalTo(dni)` y la fecha Lima del momento. Una
@@ -318,8 +316,9 @@ ruta especial del SDK, no un nodo de datos ni una confirmación de escritura.
 
 ### `/directorioPiloto/{busId}/{fechaLima}/{asignacionId}`
 
-Proyección diaria mínima para PILOTO (ADR-032). Aprobada; su generación y
-consumo no están implementados.
+Proyección diaria mínima para PILOTO (ADR-032). CENTRAL genera y mantiene la
+proyección en T04, validada localmente; PILOTO aún no la consume y T04 no se
+ha desplegado.
 
 ```json
 {
@@ -349,6 +348,16 @@ consumo no están implementados.
   usar una fecha con formato inválido.
 - La fuente de verdad sigue siendo `/asignaciones`. Si la proyección diverge,
   prevalece la asignación y la proyección debe repararse desde ella.
+
+En T04 son elegibles las asignaciones activas con fecha válida de hoy o futura
+en `America/Lima`, conductor existente y activo con nombre y apellidos no
+vacíos, y bus existente, independientemente del estado de este. Si hay más de
+una asignación activa del mismo conductor y fecha, se excluyen todas, incluso si
+una tiene bus o perfil inválido. La reconstrucción local `npm run rebuild:t04`
+recalcula el alcance, elimina días obsoletos, conserva la proyección histórica
+y reporta incidencias; repetirla sin cambios no escribe días adicionales. El
+[procedimiento reproducible](../../AdminWeb/README.md#entorno-local-del-directorio-t04)
+usa exclusivamente emuladores.
 
 ### `/administradores/{auth.uid}`
 
@@ -420,10 +429,10 @@ lectura permanece denegada.
 - I09 (restringir tracking al bus asignado) está postergada en `../planning/roadmap.md` §3.
 - `/ubicacion_burrito` es legacy: fuera de reglas y pendiente de limpieza en
   Consola. No se usa para tracking.
-- El modelo técnico de PILOTO (ADR-032) está aprobado, pero el cliente no está
-  implementado: no existen todavía autenticación por cuenta técnica, PIN local,
-  escritura de `/directorioPiloto` ni lectura del vínculo en la app. Solo están
-  implementadas y validadas las reglas candidatas en FirebaseLab.
+- El cliente técnico de PILOTO (ADR-032) está pendiente: aún no tiene
+  autenticación técnica, PIN local ni lectura del vínculo o del directorio.
+  CENTRAL implementa la generación del directorio T04, validada localmente; las
+  reglas candidatas de FirebaseLab y T04 no están desplegadas.
 
 ### Compatibilidad
 
@@ -443,12 +452,13 @@ lectura permanece denegada.
 
 ### Operaciones parciales y concurrencia
 
-- Alta de conductor: Auth → perfil → índice. Si falla después de Auth puede
-  quedar una cuenta huérfana; si falla el índice, el conductor no publica.
+- Alta de conductor: Auth y después un multipath RTDB con perfil, índice y
+  directorio afectado. Si falla RTDB después de Auth puede quedar una cuenta
+  huérfana.
 - Alta de admin: Auth → nodo RTDB. Si falla el nodo, la cuenta Auth queda
   huérfana y debe limpiarse en Consola.
-- Alta de bus: nodo `/buses` → marcador de tracking. Borrado: dos `remove()`
-  separados. No hay transacción.
+- Alta y borrado de bus: bus, marcador de tracking y proyección afectada se
+  escriben juntos en RTDB; la lectura previa no es una transacción.
 - `deleteAdmin()` no borra la cuenta Auth. `toggleChoferStatus()` y
   `toggleBusStatus()` solo cambian `activo`; no cancelan asignaciones,
   no borran índices y no detienen GPS.
@@ -558,8 +568,8 @@ root.child('choferes_uids').child(auth.uid).exists()
 
 La regla de escritura de `/ubicacion_buses` admite conductores indexados o
 administradores. `choferes_uids` solo lo escribe un admin, así que un usuario
-no puede autoindexarse. El índice se escribe al final de `createChofer()`;
-si falla, la postura es fail-closed. La existencia en el índice no comprueba
+no puede autoindexarse. T04 escribe el índice junto al perfil en RTDB después
+de crear la cuenta Auth. La existencia en el índice no comprueba
 que el conductor esté activo, que sea titular del bus ni que tenga una
 asignación vigente.
 
@@ -612,7 +622,7 @@ de producción conservan la concesión legada en el padre, sin modo ni placa.
    Auth por separado.
 5. **Asignaciones no atómicas en la operación actual.** La exclusividad se
    valida antes de escribir; no hay transacción ni restricción de unicidad en
-   reglas. La proyección T03 usa multipath atómico para las rutas enviadas, pero
+   reglas. La proyección T04 usa multipath atómico para las rutas enviadas, pero
    tampoco protege la lectura previa.
 6. **Administración parcial.** `deleteAdmin()` deja la cuenta Auth; crear un
    admin o conductor puede dejar cuentas huérfanas si falla una escritura
@@ -624,14 +634,14 @@ de producción conservan la concesión legada en el padre, sin modo ni placa.
    Console. Las reglas de producción permanecen intactas.
 9. **PIN local no verificable en servidor.** El PIN de cuatro dígitos es un
    control de acceso al dispositivo, separado de Firebase Auth. No se transmite
-   ni se valida en RTDB; un clon de credenciales del dispositivo no es
+  ni se valida en RTDB; un clon de credenciales del dispositivo no es
    detectable por este modelo.
 10. **Aprovisionamiento y revocación manuales.** No hay pantalla administrativa
     para cuentas técnicas ni auditoría automática de instalaciones.
 11. **Directorio derivado sin recálculo en servidor.** `/asignaciones` es la
     fuente de verdad; `/directorioPiloto` puede quedar desactualizado si falla
     la operación administrativa. La reconstrucción es responsabilidad de la
-    operación (T04).
+    operación; T04 incluye una reconstrucción local idempotente.
 12. **Concurrencia de la proyección.** La atomicidad multirruta no serializa a
     dos administradores. El escritor administrativo único es una condición
     operativa, no una garantía de reglas.
@@ -639,9 +649,9 @@ de producción conservan la concesión legada en el padre, sin modo ni placa.
     preexistente que siga usando el APK anterior necesita
     `publicacionPiloto: { "modo": "legado" }`; sin modo explícito, la escritura
     se rechaza.
-14. **Cliente pendiente.** La autenticación técnica, el PIN, el directorio y la
-    nueva interfaz de PILOTO no están implementados. Solo se validaron las
-    reglas candidatas en FirebaseLab.
+14. **Cliente pendiente.** La autenticación técnica, el PIN, el consumo del
+    directorio y la nueva interfaz de PILOTO no están implementados. CENTRAL
+    genera el directorio en T04 local; las reglas candidatas no están desplegadas.
 
 ### Antecedente S2
 

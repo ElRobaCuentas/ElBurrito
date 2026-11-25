@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:t04": "vite --mode t04-local",
+    "test:t04": "node --test tests/pilotDirectory.test.ts",
+    "rebuild:t04": "node scripts/t04-rebuild.ts",
     "dev:pulso": "vite --mode pulso-local --host 127.0.0.1",
     "emulators:pulso": "node monitor/worker/scripts/test-api-local.ts --serve",
     "test:pulso": "node --test tests/pulso.test.ts tests/pulsoProduction.test.ts tests/pulsoPolling.test.ts",

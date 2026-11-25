@@ -1,7 +1,8 @@
 # FirebaseLab — control local de permisos
 
 Laboratorio local de permisos del Ecosistema El Burrito. Forma parte del
-monorepo, pero no está conectado en ejecución a El Burrito, PILOTO ni CENTRAL.
+monorepo; CENTRAL puede conectarse explícitamente a sus emuladores en el modo
+local T04. El Burrito y PILOTO no están conectados a este laboratorio.
 
 **Las reglas son locales y no están publicadas.** `database.rules.json` es la
 política ficticia de control. `rules/i03-choferes.rules.json` conserva la
@@ -16,9 +17,11 @@ Firebase Console. Nunca ejecutar `deploy` ni copiarlas a producción sin
 autorización.
 
 La candidata T03 valida el contrato de reglas del modelo aprobado en ADR-032.
-No implementa el cliente: la autenticación técnica, el PIN, el directorio y la
-nueva interfaz de PILOTO siguen pendientes, y las reglas de producción
-permanecen intactas.
+No implementa el cliente de PILOTO: la autenticación técnica, el PIN, el consumo
+del directorio y la nueva interfaz siguen pendientes. CENTRAL sí implementa y
+mantiene la proyección del directorio (T04), validada en este laboratorio y en
+prueba manual local; esa implementación no está desplegada y las reglas de
+producción permanecen intactas.
 
 ## Archivos de reglas
 
@@ -227,6 +230,45 @@ en la terminal; no usar credenciales reales.
 El modo permanece abierto hasta **Ctrl+C en esa misma terminal**. No inicia
 AdminWeb ni cambia su conexión a Firebase. La URL que imprime el seed es
 solo una referencia: abrir AdminWeb normalmente no lo conecta al laboratorio.
+
+### Entorno T04 para el directorio de CENTRAL
+
+T04 usa la candidata acumulativa T03 y datos ficticios para reproducir el
+mantenimiento de `/directorioPiloto` desde CENTRAL:
+
+```powershell
+npm run t04
+```
+
+Arranca Auth:9099 y RTDB:9000 con el proyecto `demo-el-burrito-i03i04`, espera a
+que respondan, verifica el SHA-256 fijo de la candidata T03 y ejecuta
+`t04-seed.js`. El seed reemplaza la raíz de RTDB con:
+
+- administrador ficticio **DNI `90000004`** / contraseña **`T04-Admin-Local!`**;
+- conductores `34000001`–`34000004` (Ana, Bruno, Celia y Diego inactivo);
+- buses `T04-101` y `T04-202`;
+- asignaciones de hoy, mañana y ayer, incluido un conflicto de Celia en dos
+  buses, un perfil ausente, una entrada obsoleta y un registro histórico.
+
+El modo permanece abierto hasta **Ctrl+C en esa misma terminal**. Desde otra
+terminal, en `AdminWeb/`, `npm run rebuild:t04` y `npm run dev:t04` usan esos
+emuladores; el procedimiento completo y los resultados esperados están en el
+[README de CENTRAL](../AdminWeb/README.md#entorno-local-del-directorio-t04).
+`npm run dev:t04` sirve en `http://127.0.0.1:5174`.
+
+Para validar la integración T04 sin dejar el modo abierto:
+
+```powershell
+npm run test:t04
+```
+
+Arranca los emuladores, ejecuta el seed y corre las siete pruebas de
+`AdminWeb/tests/pilotDirectory.integration.test.ts` contra Auth y RTDB reales del
+emulador. Comprueba reconstrucción e idempotencia, cola de altas, renombres y
+estados, resolución de conflictos, alta de bus/perfil, rechazo atómico de una
+fila inválida y persistencia del directorio desde una sesión nueva. La
+validación T04 registró además 3/3 pruebas unitarias, 86/86 de regresión y 8/8
+escenarios manuales aprobados.
 
 ## Aislamiento
 

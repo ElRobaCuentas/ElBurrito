@@ -157,9 +157,14 @@ Provisión manual (Consola; todavía no hay pantalla):
     /buses/{busId}/publicacionPiloto =
         { modo: "tecnico", uid } | { modo: "legado" }
 
-Proyección diaria (aprobada; pendiente T04):
-    update() multirruta de /asignaciones/{pushId} y
-    /directorioPiloto/{busId}/{fechaLima}/{asignacionId}
+Proyección diaria (T04 implementada en CENTRAL; no desplegada):
+    lectura de /asignaciones, /choferes, /buses y /directorioPiloto
+    → cálculo de días afectados y elegibilidad
+    → update() raíz con el origen y /directorioPiloto/{busId}/{fecha}
+      (o null cuando el día queda sin filas)
+
+Reconstrucción manual (mismo cálculo):
+    recalcular todo el alcance hoy+ y eliminar días obsoletos
 ```
 
 Los payloads completos, reglas e índices están en `firebase-schema.md`. Las
@@ -167,17 +172,32 @@ validaciones y limitaciones del panel están en §3.1.
 
 `/asignaciones` es la fuente de verdad administrativa. El directorio es una
 proyección derivada que solo contiene `nombreVisible`; si divergen, prevalece
-la asignación. Las operaciones que tocan ambas rutas deben usar un `update()`
-multirruta: RTDB guarda todas las rutas enviadas o ninguna, pero no protege la
-lectura previa. La operación asume un único escritor administrativo a la vez;
-es una condición operativa, no una garantía de reglas (ADR-032).
+la asignación. Las operaciones de asignación, conductor o bus envían el cambio de
+origen y, cuando corresponde, los días afectados en un `update()` multirruta: RTDB guarda todas las
+rutas enviadas o ninguna, pero no protege la lectura previa. La operación asume
+un único escritor administrativo a la vez; es una condición operativa, no una
+garantía de reglas (ADR-032).
+
+La elegibilidad exige asignación activa, fecha válida en el alcance (hoy o
+futura en `America/Lima`), conductor existente y activo con nombre y apellidos
+no vacíos, y bus existente, independientemente de su estado `activo`. Los registros inválidos, perfiles o buses ausentes
+se omiten y la reconstrucción los reporta. Si un conductor tiene más de una asignación activa
+para la misma fecha, se excluyen todas sus filas y se reporta un conflicto.
+Cancelar un lado recalcula la fecha y restaura el otro bus en la misma
+escritura. La reconstrucción es idempotente y reporta `issues`, `upsertedDays`
+y `removedDays`.
+
+`pilotDirectoryWriter.ts` encola lectura, cálculo y confirmación dentro de una
+instancia; la cola no coordina pestañas ni sesiones. La implementación T04 está
+validada en emuladores y prueba manual local, pero no está desplegada; PILOTO
+todavía no consume el directorio.
 
 ### 5.7 Autenticación y publicación de PILOTO (modelo aprobado)
 
-Estado: aprobado en ADR-032 y validado solo como contrato de reglas en
-FirebaseLab. El cliente actual sigue usando el login legado por DNI; la
-autenticación técnica, el PIN, el directorio y la nueva interfaz no están
-implementados.
+Estado: ADR-032 aprobado; reglas candidatas validadas en FirebaseLab y
+proyección T04 implementada y validada localmente en CENTRAL. El cliente de
+PILOTO sigue usando el login legado por DNI; la autenticación técnica, el PIN,
+el consumo del directorio y la nueva interfaz no están implementados.
 
 ```text
 Arranque
@@ -248,6 +268,8 @@ Esta tabla inventaría lo implementado.
 | `src/shared/layout/SessionContext.tsx` | Datos del admin en sesión (`useSession`) |
 | `src/shared/ui/*` | Primitivas de UI y overlays (Button, Field, Card, Modal/ConfirmDialog, Toast, Icon) |
 | `src/features/admin/services/admin_service.ts` | CRUD con Auth temporal + RTDB |
+| `src/features/admin/services/pilotDirectory.ts` | Cálculo de elegibilidad, conflictos y días derivados |
+| `src/features/admin/services/pilotDirectoryWriter.ts` | Cola local y escritura multipath; reconstrucción |
 | `src/features/admin/services/admin_check.ts` | `existeAdministrador(uid)` con timeout |
 | `src/features/admin/screen/ChoferesScreen.tsx` | Gestión de conductores |
 | `src/features/admin/screen/BusesScreen.tsx` | CRUD de buses |
@@ -302,12 +324,12 @@ servidor propio ni una API intermedia.
 > `/choferes`, `/buses`, `/asignaciones`, `/choferes_uids` y
 > `/administradores`.
 
-> **Modelo aprobado, pendiente (ADR-032):** PILOTO leerá `/pilotos/{uid}` y una
+> **Modelo aprobado (ADR-032):** PILOTO leerá `/pilotos/{uid}` y una
 > fecha de `/directorioPiloto/{busId}`, y su escritura de tracking dependerá de
-> `/buses/{busId}/publicacionPiloto` (modo `legado` o `tecnico`). CENTRAL deberá
-> mantener el directorio con actualizaciones multirrutas. Nada de esto está
-> implementado en el cliente; solo existen las reglas candidatas en
-> FirebaseLab.
+> `/buses/{busId}/publicacionPiloto` (modo `legado` o `tecnico`). CENTRAL ya
+> implementa el mantenimiento multirruta del directorio (T04), validado en
+> local y no desplegado. El cliente de PILOTO sigue pendiente y las reglas son
+> candidatas de FirebaseLab.
 
 > **Identidad y diagnóstico (I11):** `DriverApp.tsx` solicita
 > `setUserId(uid)` cuando Firebase Auth entrega un usuario y `setUserId('')`

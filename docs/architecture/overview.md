@@ -86,7 +86,7 @@ FirebaseLab, pero el cliente sigue operando con el modelo legado; ver §3.
 | PILOTO | Escribe posición y `isActive` del recorrido | `/ubicacion_buses/{busId}` |
 | PILOTO | Lee perfil y asignación diaria | `/choferes/{dni}`, `/asignaciones` |
 | PILOTO (aprobado, pendiente) | Lee vínculo técnico y directorio diario | `/pilotos/{uid}`, `/directorioPiloto/{busId}/{fechaLima}` |
-| CENTRAL (aprobado, pendiente) | Mantiene la proyección diaria junto con la asignación | `/asignaciones/{pushId}`, `/directorioPiloto/...` en un solo `update()` |
+| CENTRAL (T04 local; no desplegado) | Mantiene la proyección diaria junto con el origen | `/asignaciones/{pushId}`, `/choferes`, `/buses` y `/directorioPiloto/...` en un solo `update()` |
 | PILOTO | Consulta estado de conexión para el respaldo I08 | `.info/connected` |
 | El Burrito | Escucha la colección completa | `/ubicacion_buses` |
 | El Burrito | Lee y actualiza perfil | `/usuarios/{uid}` |
@@ -95,6 +95,12 @@ FirebaseLab, pero el cliente sigue operando con el modelo legado; ver §3.
 | CENTRAL | Inicializa o elimina el nodo de un bus | `/ubicacion_buses/{placa}` |
 | PULSO | El Worker lee el tracking por HTTP público cada minuto en producción; conserva modos locales de prueba | REST `/ubicacion_buses/{busId}.json` |
 | PULSO | Verifica el rol de la sesión de CENTRAL al autorizar su API de lectura | REST `/administradores/{uid}.json` |
+
+La proyección diaria de CENTRAL (T04) está implementada en el código local y
+validada con emuladores y prueba manual, pero **no está desplegada**. Calcula
+los días afectados desde `/asignaciones`, `/choferes` y `/buses`, y envía el
+cambio de origen junto con esas fechas en un único `update()` raíz. Las reglas
+y los datos de producción permanecen intactos, y PILOTO todavía no la consume.
 
 ### Autenticación y autorización
 
@@ -156,7 +162,9 @@ ADR-026.
 ### Modelo técnico aprobado (no implementado)
 
 ADR-032 define el reemplazo del login por DNI. Ninguna de estas piezas existe
-todavía en el cliente; el APK actual conserva el flujo anterior.
+todavía en el cliente de PILOTO; el APK actual conserva el flujo anterior. En
+CENTRAL, la generación del directorio ya está implementada (T04, local; no
+desplegada), pero eso no habilita el consumo desde la app.
 
 - **Cuenta técnica por dispositivo** con UID titular único por bus. El vínculo
   `/pilotos/{uid}` contiene solo `{ busId }` y se aprovisiona manualmente desde
@@ -245,7 +253,8 @@ Límites de la operación administrativa:
   administradores podrían competir. No valida exclusividad del bus: varios
   conductores pueden usar la misma placa.
 - `hasActiveOrFutureBusAssignment` se usa para bloquear la eliminación de un bus
-  con asignación activa o futura; no participa del alta de asignaciones.
+  con asignación activa o futura; no participa del alta de asignaciones. El
+  escritor también verifica esa condición antes del borrado.
 - Desactivar un conductor no cancela sus asignaciones ni detiene su tracking.
   No existe eliminación física habitual de conductores.
 - Eliminar un administrador borra su nodo, no su cuenta de Authentication.
@@ -254,12 +263,23 @@ Límites de la operación administrativa:
 - Las asignaciones nuevas no registran horarios. Los registros históricos con
   `turnos`/`horaInicio`/`horaFin` se conservan sin migrar y no habilitan ni
   bloquean el tracking (ADR-031).
-- `/asignaciones` sigue siendo la fuente de verdad. La proyección
-  `/directorioPiloto` está aprobada pero todavía no se genera: su mantenimiento
-  con `update()` multirruta y escritor administrativo único pertenece a T04
-  (ADR-032).
+- `/asignaciones` sigue siendo la fuente de verdad. CENTRAL mantiene
+  `/directorioPiloto` como proyección derivada: `pilotDirectory.ts` calcula los
+  días afectados y `pilotDirectoryWriter.ts` envía el origen y el directorio en
+  un único `update()` raíz (T04). La implementación es local y no está
+  desplegada; las reglas y los datos de producción siguen intactos.
+- La elegibilidad exige asignación activa, fecha válida en el alcance (hoy o
+  futura en `America/Lima`), conductor existente y activo con nombre y apellidos,
+  y bus existente. Un conflicto —más de una asignación activa del mismo conductor
+  y fecha— excluye todas sus filas. La reconstrucción (`npm run rebuild:t04`)
+  recorre el alcance, elimina días obsoletos y es idempotente.
+- El escritor serializa lectura, cálculo y confirmación dentro de una instancia,
+  pero no coordina pestañas ni sesiones. Se mantiene la condición operativa de un
+  único escritor administrativo a la vez; la atomicidad cubre las rutas
+  enviadas, no la lectura previa.
 - `publicacionPiloto` y `/pilotos` se aprovisionan manualmente en Consola;
-  CENTRAL aún no los escribe ni ofrece una pantalla para hacerlo.
+  CENTRAL aún no los escribe ni ofrece una pantalla para hacerlo. PILOTO todavía
+  no consume el directorio.
 
 La estructura de archivos relevante está centralizada en §6.
 

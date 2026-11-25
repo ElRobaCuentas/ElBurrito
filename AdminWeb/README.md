@@ -32,12 +32,15 @@ src/
 │   │   ├── AsignacionesScreen.tsx   ← Formulario y listado de asignaciones por fecha
 │   │   └── AdminsScreen.tsx         ← Gestión de administradores
 │   └── services/
-│       ├── admin_service.ts         ← Toda la lógica CRUD (Firebase Auth + RTDB)
+│       ├── admin_service.ts         ← Lógica CRUD (Firebase Auth + RTDB)
+│       ├── pilotDirectory.ts        ← Cálculo puro del directorio diario
+│       ├── pilotDirectoryWriter.ts  ← Escritura serializada y multipath
 │       └── admin_check.ts           ← Verificación de rol admin en /administradores/{uid}
 └── shared/
     ├── config/
     │   ├── env.ts                   ← Validación de variables VITE_FIREBASE_*
-    │   └── firebase.ts              ← Inicialización de Firebase (Auth + RTDB)
+    │   ├── firebase.ts              ← Inicialización de Firebase (Auth + RTDB)
+    │   └── t04Emulators.ts          ← Configuración fija de emuladores T04
     ├── layout/
     │   ├── AppShell.tsx             ← Sidebar + topbar + drawer móvil; provee la sesión (admin)
     │   └── SessionContext.tsx       ← Contexto con los datos del admin en sesión
@@ -82,7 +85,7 @@ completo se mantiene en la [arquitectura compartida](../docs/architecture/overvi
 
 | Módulo | Ruta | Descripción |
 |--------|------|-------------|
-| **Asignaciones** | `/` (`/asignaciones` redirige) | Formulario de creación (fecha, conductor y bus) y listado por fecha con placa, conductor y fecha de creación cuando está disponible. Permite cancelar asignaciones |
+| **Asignaciones** | `/` (`/asignaciones` redirige) | Formulario de creación (fecha, conductor y bus) y listado por fecha con placa, conductor y fecha de creación cuando está disponible. Permite cancelar asignaciones. Cada alta o cancelación actualiza el directorio diario en el mismo `update()` raíz |
 | **Choferes** | `/choferes` | Crear, listar, editar y activar/desactivar conductores. Desactivar conserva su cuenta y su historial (no se elimina). Cada creación genera una cuenta Firebase Auth (`{dni}@conductor.com`) y el nodo en `/choferes/{dni}` |
 | **Buses** | `/buses` | Crear, listar, activar/desactivar y eliminar buses. Al crear, se inicializa `/ubicacion_buses/{placa}` con `isActive: false` |
 | **Administradores** | `/admins` | Crear, editar y retirar el acceso administrativo. Crear genera cuenta Firebase Auth (`{dni}@admin.com`) y nodo en `/administradores/{uid}`. Retirar acceso borra solo el nodo RTDB; la cuenta Auth se elimina manualmente en Firebase Console |
@@ -104,6 +107,45 @@ sin duplicarlos en este README.
 
 Desactivar un conductor conserva su cuenta e historial: no cancela sus
 asignaciones ni detiene por sí solo el tracking de PILOTO.
+
+### Directorio diario de PILOTO (T04)
+
+CENTRAL mantiene `/directorioPiloto/{busId}/{fechaLima}/{asignacionId}` como
+proyección derivada de `/asignaciones`, `/choferes` y `/buses`. Cada fila
+contiene solo `{ "nombreVisible": "<string>" }`; el contrato de datos y las
+reglas están en el [esquema Firebase](../docs/architecture/firebase-schema.md).
+
+**Elegibilidad.** Una asignación entra al directorio si su `activo` es `true`,
+su `fecha` es `YYYY-MM-DD` válida y está en el alcance (hoy o futura en
+`America/Lima`), el conductor existe, está activo y tiene `nombre` y `apellidos`
+no vacíos, y el bus existe. Un registro inválido, un perfil ausente o un bus
+ausente se omiten; la reconstrucción reporta incidencias. El estado `activo` del
+bus no determina su elegibilidad. Si un conductor tiene más de
+una asignación activa para la misma fecha, se excluyen **todas** y se reporta un
+conflicto: no se publica el lado aparentemente válido.
+
+**Operaciones.** Crear o cancelar asignaciones, crear/editar/activar/desactivar
+conductores y crear o eliminar buses recalculan los días afectados. Cambiar el
+estado del bus no altera la proyección. El cambio de origen y los días del directorio se envían en un único
+`update()` raíz, de modo que RTDB guarda todas las rutas o ninguna. Cancelar un
+lado de un conflicto recalcula esa fecha y restaura el otro lado si sigue siendo
+elegible. Retirar la última fila de un día escribe `null` para el nodo de fecha;
+la proyección de fechas pasadas no se toca. Desactivar un conductor retira sus entradas sin
+cancelar sus asignaciones.
+
+**Reconstrucción.** `npm run rebuild:t04` recorre todo el alcance (hoy y
+futuras), elimina días obsoletos y reporta `issues`, `upsertedDays` y
+`removedDays`. Es idempotente: una segunda ejecución sin cambios devuelve
+`upsertedDays: 0` y `removedDays: 0`.
+
+La atomicidad del multipath cubre las rutas enviadas, no la lectura previa. El
+escritor encola lectura, cálculo y confirmación dentro de una instancia, pero no
+coordina pestañas ni sesiones. Sigue vigente la condición operativa de **un
+único escritor administrativo a la vez**.
+
+La implementación es local: se validó con emuladores y prueba manual, pero **no
+está desplegada**. Las reglas y los datos de producción permanecen intactos, y
+PILOTO todavía no consume el directorio.
 
 ## Variables de entorno
 
@@ -140,6 +182,76 @@ npm run dev
 
 El puerto predeterminado del dev server es `http://localhost:5173`; consultar
 la URL que imprima Vite si ese puerto está ocupado.
+
+### Entorno local del directorio (T04)
+
+Requiere FirebaseLab con Java 21 y los puertos 9000/9099 libres. Usa solo
+proyecto, cuentas y datos ficticios; nunca credenciales reales.
+
+**Terminal 1 — emuladores y datos de prueba:**
+
+```powershell
+Set-Location '<raíz-del-monorepo>\FirebaseLab'
+npm run t04
+```
+
+El comando arranca Auth:9099 y RTDB:9000, carga la candidata T03 y el seed
+ficticio, e imprime las fechas Lima de hoy, mañana y ayer. Permanece abierto
+hasta **Ctrl+C** en esa terminal.
+
+**Terminal 2 — reconstrucción y CENTRAL:**
+
+```powershell
+Set-Location '<raíz-del-monorepo>\AdminWeb'
+npm run rebuild:t04
+npm run rebuild:t04
+npm run dev:t04
+```
+
+La primera reconstrucción genera el directorio esperado, retira la entrada
+obsoleta y reporta el conflicto y el perfil faltante; la segunda debe devolver
+`upsertedDays: 0` y `removedDays: 0`. `dev:t04` sirve
+
+```text
+http://127.0.0.1:5174
+```
+
+con el modo aislado `t04-local` y puerto estricto. Ingresá con DNI
+**`90000004`** y contraseña **`T04-Admin-Local!`**.
+
+**Terminal 3 — inspección de RTDB:**
+
+```powershell
+$headers = @{ Authorization = 'Bearer owner' }
+Invoke-RestMethod `
+  -Uri 'http://127.0.0.1:9000/directorioPiloto.json?ns=demo-el-burrito-i03i04' `
+  -Headers $headers | ConvertTo-Json -Depth 12
+```
+
+Recorrido manual sugerido: crear asignaciones y comprobar separación por bus y
+fecha; renombrar, desactivar y reactivar conductores; cancelar un lado del
+conflicto y verificar que reaparece el otro bus; cancelar la última asignación y
+comprobar la ausencia del día; cerrar CENTRAL y confirmar que el directorio
+persiste mientras los emuladores siguen activos.
+
+**Pruebas automatizadas:**
+
+Detené primero el modo interactivo `npm run t04` con Ctrl+C: las suites de
+FirebaseLab arrancan sus propios emuladores y requieren los puertos libres.
+
+```powershell
+Set-Location '<raíz-del-monorepo>\AdminWeb'
+npm run test:t04        # 3/3 unitarias
+
+Set-Location '<raíz-del-monorepo>\FirebaseLab'
+npm run test:t04        # 7/7 integración T04
+npm run test:all        # 86/86 regresión del laboratorio
+```
+
+Resultados de la validación T04: lint y build satisfactorios, 3/3 unitarias,
+7/7 integración T04, 86/86 regresión FirebaseLab y 8/8 escenarios manuales
+aprobados. Las reglas T03 no cambiaron (SHA-256
+`5026E145273162185B8A3512503C572AA3C7523644C614AC00F5F759E538A1DA`).
 
 ## Monitor PULSO (local y despliegue remoto)
 

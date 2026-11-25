@@ -17,8 +17,14 @@ autorización ni las convenciones de correo.
 
 ## 2. Comandos
 
-Consultá [desarrollo](README.md#desarrollo), [build y vista previa](README.md#build-y-vista-previa-local)
-y [lint](README.md#linting) en el README.
+Consultá [desarrollo](README.md#desarrollo), [entorno local T04](README.md#entorno-local-del-directorio-t04),
+[build y vista previa](README.md#build-y-vista-previa-local) y [lint](README.md#linting)
+en el README.
+
+T04 usa `npm run dev:t04`, `npm run test:t04` y `npm run rebuild:t04`. El
+servidor local y la reconstrucción usan FirebaseLab iniciado con `npm run t04`;
+las pruebas unitarias no requieren emuladores. `rebuild:t04` no arranca
+emuladores ni acepta otro entorno.
 
 No hay script separado de typecheck: `tsc -b` corre dentro de `npm run build`.
 Prettier no está configurado como script; respetá el estilo existente.
@@ -37,7 +43,9 @@ src/main.tsx → App.tsx (auth gate)
 | Archivo | Rol |
 |---------|-----|
 | `src/App.tsx` | **Crítico**: auth gate (`onAuthStateChanged` + verificación de rol) |
-| `src/features/admin/services/admin_service.ts` | **Crítico**: toda la lógica CRUD (Auth + RTDB) |
+| `src/features/admin/services/admin_service.ts` | **Crítico**: operaciones CRUD (Auth + RTDB) y conexión al escritor del directorio |
+| `src/features/admin/services/pilotDirectory.ts` | **Crítico**: cálculo puro de elegibilidad, conflictos y días del directorio |
+| `src/features/admin/services/pilotDirectoryWriter.ts` | **Crítico**: cola serializada, operaciones multipath y reconstrucción |
 | `src/features/admin/services/admin_check.ts` | Verificación de rol en `/administradores/{uid}` |
 | `src/shared/utils/timeout.ts` | `withTimeout` para reads de RTDB |
 | `src/shared/utils/dni.ts` | Normalización y validación de DNI (8 dígitos) |
@@ -169,18 +177,45 @@ Consultar la [política y secuencia](../docs/engineering/versioning-and-releases
 y los [comandos de producción](README.md#migraciones-y-publicación-en-producción).
 No versionar `.env` (gitignored).
 
-### 5.12 Proyección de PILOTO (aprobada, pendiente)
+### 5.12 Proyección de PILOTO (T04 implementada; no desplegada)
 
-ADR-032 aprobó `/directorioPiloto/{busId}/{fechaLima}/{asignacionId}` con solo
-`nombreVisible`, pero CENTRAL todavía no la escribe. `/asignaciones` sigue siendo
-la fuente de verdad; el directorio será una proyección derivada que debe
-actualizarse en el mismo `update()` multirruta que la asignación (altas,
-cancelaciones, renombres y conflictos). La atomicidad cubre las rutas enviadas,
-no la lectura previa; la operación asume un único escritor administrativo.
+CENTRAL mantiene `/directorioPiloto/{busId}/{fechaLima}/{asignacionId}` como
+proyección derivada de `/asignaciones`, `/choferes` y `/buses`. Cada fila
+contiene solo `{ nombreVisible }`. `/asignaciones` sigue siendo la fuente de
+verdad; si divergen, prevalece la asignación.
 
-No implementes esta proyección, ni escribas `publicacionPiloto` o `/pilotos`,
-sin una tarea explícita. Esas configuraciones se aprovisionan manualmente en
-Firebase Console y la candidata de reglas no está desplegada.
+Reglas de comportamiento que no deben romperse:
+
+- **Elegibilidad:** la asignación debe estar activa, tener `fecha` válida en el
+  alcance (hoy o futura en `America/Lima`), conductor existente y activo con
+  nombre y apellidos no vacíos, y bus existente. Los registros inválidos,
+  perfiles ausentes y buses ausentes se omiten; la reconstrucción reporta
+  incidencias.
+- La elegibilidad exige que el bus exista, independientemente de su `activo`;
+  cambiar ese estado no modifica el directorio.
+- **Conflictos:** se agrupa por conductor y fecha **antes** de filtrar bus o
+  perfil. Más de una asignación activa del mismo conductor en la misma fecha
+  excluye todas las filas; la reconstrucción reporta `conflict`. No se publica
+  un lado parcial.
+- **Multipath:** cada operación envía el cambio de origen y los días afectados
+  en un único `update()` raíz. Cancelar un conflicto restaura el otro bus en la
+  misma escritura. La última fila de un día se elimina con `null`.
+- **Alcance:** hoy y fechas futuras. Las fechas pasadas y el historial no se
+  modifican. La reconstrucción completa usa el mismo cálculo y es idempotente
+  (`npm run rebuild:t04`).
+- **Serialización:** la cola de `pilotDirectoryWriter.ts` cubre lectura,
+  cálculo y confirmación en una instancia, incluso si RTDB rechaza la escritura.
+  No coordina pestañas ni sesiones: sigue vigente la condición operativa de un
+  único escritor administrativo a la vez.
+- **Sesión:** las operaciones verifican que la sesión administrativa siga siendo
+  la misma antes y después de leer y antes de escribir. No reemplaces esa
+  comprobación por la UI.
+
+No escribas `publicacionPiloto` ni `/pilotos` desde CENTRAL: se aprovisionan
+manualmente en Firebase Console. No modifiques la candidata T03 ni despliegues
+la proyección sin una tarea explícita. La implementación T04 es local y validada
+en emuladores; producción conserva reglas y datos, y PILOTO todavía no consume
+el directorio.
 
 ---
 
@@ -194,4 +229,8 @@ Firebase Console y la candidata de reglas no está desplegada.
 - Convenciones de correo y validación de DNI sin cambios.
 - Sin `deleteChofer`; los conductores se desactivan.
 - Las altas de asignación no escriben `turnos`, `horaInicio` ni `horaFin`.
+- El directorio mantiene una sola fuente de verdad (`/asignaciones`) y cada
+  operación conserva el multipath y la cola de escritura.
+- `npm run test:t04` (3/3 unitarias) y, con FirebaseLab, `npm run test:t04`
+  (7/7 integración) y `npm run test:all` (86/86) sin fallos.
 - Documentación sincronizada según `../AGENTS.md` §7.

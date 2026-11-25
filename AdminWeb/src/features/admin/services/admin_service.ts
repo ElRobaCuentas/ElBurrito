@@ -4,13 +4,14 @@ import {
   signOut,
 } from 'firebase/auth';
 import {
-  get, onValue, push, ref, remove, set, update,
+  get, onValue, ref, remove, set, update,
 } from 'firebase/database';
 import {
-  firebaseConfig, firebaseDatabase,
+  connectT04TemporaryAuth, firebaseConfig, firebaseDatabase,
 } from '../../../shared/config/firebase';
-import { getLimaDateString, isDateOnOrAfter, isValidDateString } from '../../../shared/utils/date';
+import { getLimaDateString, isDateOnOrAfter } from '../../../shared/utils/date';
 import { isValidDni, normalizeDni } from '../../../shared/utils/dni';
+import { createPilotDirectoryWriter } from './pilotDirectoryWriter';
 
 export interface Chofer {
   dni: string;
@@ -56,8 +57,8 @@ export interface Administrador {
 const CHOFERES_PATH = '/choferes';
 const BUSES_PATH = '/buses';
 const ASIGNACIONES_PATH = '/asignaciones';
-const CHOFERES_UIDS_PATH = '/choferes_uids';
 const ADMINISTRADORES_PATH = '/administradores';
+const pilotDirectory = createPilotDirectoryWriter(firebaseDatabase, () => getAuth().currentUser?.uid);
 
 export const AdminService = {
   // ============================
@@ -92,28 +93,16 @@ export const AdminService = {
   // 2. Crear Chofer (Auth + Realtime Database)
   createChofer: async (chofer: Omit<Chofer, 'activo'>) => {
     const dni = normalizeDni(chofer.dni);
-    if (!isValidDni(dni)) {
-      throw new Error('El DNI debe tener exactamente 8 dígitos numéricos.');
-    }
-
-    const choferRef = ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`);
-
-    const snapshot = await get(choferRef);
-    if (snapshot.exists()) {
-      throw new Error('Ya existe un conductor registrado con este DNI.');
-    }
-
-    const email = `${dni}@conductor.com`;
-    const password = dni;
-
-    // App temporal con auth en memoria (no toca localStorage del admin)
-    const tempApp = initializeApp(firebaseConfig, `reg_${Date.now()}`);
-    const tempAuth = initializeAuth(tempApp, { persistence: inMemoryPersistence });
-
-    try {
-      let credential;
+    return pilotDirectory.createDriver(dni, chofer, async () => {
+      const email = `${dni}@conductor.com`;
+      // La sesión de la cuenta recién creada no reemplaza la del administrador.
+      const tempApp = initializeApp(firebaseConfig, `reg_${Date.now()}`);
       try {
-        credential = await createUserWithEmailAndPassword(tempAuth, email, password);
+        const tempAuth = initializeAuth(tempApp, { persistence: inMemoryPersistence });
+        connectT04TemporaryAuth(tempAuth);
+        const { user } = await createUserWithEmailAndPassword(tempAuth, email, dni);
+        await signOut(tempAuth);
+        return user.uid;
       } catch (error) {
         const code = (error as { code?: string }).code;
         if (code === 'auth/email-already-in-use') {
@@ -125,36 +114,16 @@ export const AdminService = {
         throw new Error(
           `Error al crear la cuenta de autenticación: ${(error as Error).message}`,
         );
+      } finally {
+        await deleteApp(tempApp);
       }
-      await signOut(tempAuth);
-      await deleteApp(tempApp);
-
-      await set(choferRef, {
-        nombre: chofer.nombre.trim(),
-        apellidos: chofer.apellidos.trim(),
-        activo: true,
-        uid: credential.user.uid,
-        creadoEn: Date.now(),
-        creadoPor: getAuth().currentUser?.uid ?? null,
-      });
-      // Vinculo uid -> dni para la autorizacion RTDB de /ubicacion_buses (ADR-023)
-      await set(
-        ref(firebaseDatabase, `${CHOFERES_UIDS_PATH}/${credential.user.uid}`),
-        dni,
-      );
-      return true;
-    } catch (error) {
-      throw new Error(`Error de autenticación: ${(error as Error).message}`);
-    }
+    });
   },
 
   // 3. Toggle Activo / Inactivo
   toggleChoferStatus: async (dni: string, newStatus: boolean) => {
     try {
-      await update(ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`), {
-        activo: newStatus,
-      });
-      return true;
+      return await pilotDirectory.updateDriver(dni, { activo: newStatus });
     } catch (error) {
       console.error('Error actualizando estado del chofer:', error);
       return false;
@@ -191,36 +160,12 @@ export const AdminService = {
   },
 
   // 2. Crear Bus
-  createBus: async (busData: Omit<Bus, 'activo'>) => {
-    const placaKey = busData.placa.toUpperCase().trim();
-    const busRef = ref(firebaseDatabase, `${BUSES_PATH}/${placaKey}`);
-    const ubicacionRef = ref(firebaseDatabase, `/ubicacion_buses/${placaKey}`);
-
-    const snapshot = await get(busRef);
-    if (snapshot.exists()) {
-      throw new Error('Ya existe un bus registrado con esta placa.');
-    }
-
-    await set(busRef, {
-      activo: true,
-      creadoEn: Date.now(),
-      creadoPor: getAuth().currentUser?.uid ?? null,
-    });
-
-    await set(ubicacionRef, {
-      isActive: false,
-    });
-
-    return true;
-  },
+  createBus: (busData: Omit<Bus, 'activo'>) => pilotDirectory.createBus(busData.placa.toUpperCase().trim()),
 
   // 3. Toggle Activo / Inactivo Bus
   toggleBusStatus: async (placa: string, newStatus: boolean) => {
     try {
-      await update(ref(firebaseDatabase, `${BUSES_PATH}/${placa}`), {
-        activo: newStatus,
-      });
-      return true;
+      return await pilotDirectory.toggleBus(placa, newStatus);
     } catch (error) {
       console.error('Error actualizando estado del bus:', error);
       return false;
@@ -268,58 +213,12 @@ export const AdminService = {
   },
 
   // 3. Crear Asignación
-  createAsignacion: async (
-    choferId: string,
-    busId: string,
-    fecha: string,
-  ) => {
-    const fechaNormalizada = fecha.trim();
-    if (!isValidDateString(fechaNormalizada)) {
-      throw new Error('La fecha de la asignación no es válida.');
-    }
-
-    const today = AdminService.getTodayDateString();
-    if (!isDateOnOrAfter(fechaNormalizada, today)) {
-      throw new Error('No se pueden crear asignaciones para fechas anteriores a hoy.');
-    }
-
-    const dbRef = ref(firebaseDatabase, ASIGNACIONES_PATH);
-
-    const snapshot = await get(dbRef);
-    if (snapshot.exists()) {
-      const data = snapshot.val() as Record<string, Asignacion>;
-      const yaAsignadoChofer = Object.values(data).some(
-        a => a.choferId === choferId
-          && a.fecha === fechaNormalizada
-          && a.activo === true,
-      );
-      if (yaAsignadoChofer) {
-        throw new Error('El conductor ya tiene un bus asignado para esa fecha.');
-      }
-    }
-
-    const adminUid = getAuth().currentUser?.uid;
-    if (!adminUid) throw new Error('No hay administrador autenticado.');
-
-    const newRef = push(dbRef);
-    await set(newRef, {
-      choferId,
-      busId,
-      fecha: fechaNormalizada,
-      activo: true,
-      createdAt: Date.now(),
-      createdBy: adminUid,
-    });
-    return true;
-  },
+  createAsignacion: (choferId: string, busId: string, fecha: string) => pilotDirectory.createAssignment(choferId, busId, fecha),
 
   // 4. Cancelar Asignación (Desactivarla)
   cancelarAsignacion: async (asignacionId: string) => {
     try {
-      await update(ref(firebaseDatabase, `${ASIGNACIONES_PATH}/${asignacionId}`), {
-        activo: false,
-      });
-      return true;
+      return await pilotDirectory.cancelAssignment(asignacionId);
     } catch (error) {
       console.error('Error cancelando asignación:', error);
       return false;
@@ -344,20 +243,10 @@ export const AdminService = {
   },
 
   // 6. Editar conductor (nombre y apellidos)
-  updateChofer: async (dni: string, data: { nombre: string; apellidos: string }) => {
-    await update(ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`), {
-      nombre: data.nombre.trim(),
-      apellidos: data.apellidos.trim(),
-    });
-    return true;
-  },
+  updateChofer: (dni: string, data: { nombre: string; apellidos: string }) => pilotDirectory.updateDriver(dni, data),
 
   // 7. Eliminar bus (RTDB + ubicacion_buses)
-  deleteBus: async (placa: string) => {
-    await remove(ref(firebaseDatabase, `${BUSES_PATH}/${placa}`));
-    await remove(ref(firebaseDatabase, `/ubicacion_buses/${placa}`));
-    return true;
-  },
+  deleteBus: (placa: string) => pilotDirectory.deleteBus(placa),
 
   // ============================
   // GESTIÓN DE ADMINS
@@ -391,6 +280,7 @@ export const AdminService = {
     // Bloque 1: crear la cuenta Auth (app temporal)
     let credential;
     try {
+      connectT04TemporaryAuth(tempAuth);
       credential = await createUserWithEmailAndPassword(tempAuth, email, password);
       await signOut(tempAuth);
       await deleteApp(tempApp);
