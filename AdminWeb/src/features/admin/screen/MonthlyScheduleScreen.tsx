@@ -7,7 +7,7 @@ import { Button } from '../../../shared/ui/Button';
 import { Field } from '../../../shared/ui/Field';
 import { useToast } from '../../../shared/ui/toastContext';
 import { AdminService, type Bus, type Chofer } from '../services/admin_service';
-import { isValidMonth, type MonthlySchedule } from '../services/monthlySchedule';
+import { isValidMonth, partitionScheduledDrivers, type MonthlySchedule } from '../services/monthlySchedule';
 
 export const MonthlyScheduleScreen = () => {
   const toast = useToast();
@@ -49,6 +49,7 @@ export const MonthlyScheduleScreen = () => {
   }, [month, reload]);
 
   const unavailable = selected.filter(id => !drivers.some(driver => driver.dni === id));
+  const { available, previouslySelected } = partitionScheduledDrivers(drivers, selected);
   const toggle = (id: string) => setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
   const save = async () => {
     setSaving(true);
@@ -82,10 +83,11 @@ export const MonthlyScheduleScreen = () => {
             <div>
               <div className="step-label"><span className="step-num">3</span> Conductores <span className="badge-count">{selected.length}</span></div>
               <div className="chip-grid monthly-driver-grid">
-                {drivers.map(driver => <button type="button" className={`chip${selected.includes(driver.dni) ? ' is-selected' : ''}`} aria-pressed={selected.includes(driver.dni)} disabled={saving} key={driver.dni} onClick={() => toggle(driver.dni)}>{driver.nombre} {driver.apellidos}</button>)}
+                {available.map(driver => <button type="button" className={`chip${selected.includes(driver.dni) ? ' is-selected' : ''}`} aria-pressed={selected.includes(driver.dni)} disabled={saving} key={driver.dni} onClick={() => toggle(driver.dni)}>{driver.nombre} {driver.apellidos}</button>)}
                 {unavailable.map(id => <button type="button" className="chip is-selected" aria-pressed="true" disabled={saving} key={id} onClick={() => toggle(id)}>{id} (no disponible; selecciona para quitar)</button>)}
               </div>
-              {!drivers.length ? <p className="text-muted">No hay conductores registrados.</p> : null}
+              {!available.length ? <p className="text-muted">No hay conductores activos disponibles.</p> : null}
+              {previouslySelected.length ? <p className="text-muted">La programación guardada conserva conductores inactivos: {previouslySelected.map(driver => `${driver.nombre} ${driver.apellidos}`).join(', ')}.</p> : null}
             </div>
           </>}
           </div>

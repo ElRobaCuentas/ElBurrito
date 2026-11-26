@@ -6,6 +6,13 @@ import { asRecord, isPathKey, visibleName } from './pilotDirectory.ts';
 export type MonthlySchedule = { busPrevistoId: string; conductores?: Record<string, true> };
 export const isValidMonth = (month: string) => /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month);
 
+export function partitionScheduledDrivers<T extends { dni: string; activo: boolean }>(drivers: T[], selected: string[]) {
+  return {
+    available: drivers.filter(driver => driver.activo === true),
+    previouslySelected: drivers.filter(driver => driver.activo !== true && selected.includes(driver.dni)),
+  };
+}
+
 export function createMonthlyScheduleWriter(db: Database, currentUid: () => string | undefined) {
   let tail: Promise<unknown> = Promise.resolve();
   return (month: string, busId: string, driverIds: string[]) => {
