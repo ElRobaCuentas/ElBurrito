@@ -15,10 +15,18 @@ import { COLORS } from '../shared/theme/colors';
 import { TYPOGRAPHY } from '../shared/theme/typography';
 import { pause, withTimeout } from '../shared/utils/timeout';
 import crashlytics from '@react-native-firebase/crashlytics';
+import { getLimaDate, type PilotStart } from '../services/pilotTripAccess';
+import { MonthlyDrivers } from './MonthlyDrivers';
 
-interface Props {
-    driverDni: string;
-}
+type Props = { driverDni: string; technical?: never } | {
+    driverDni?: never;
+    technical: {
+        uid?: string;
+        busId: string | null;
+        resolveStart: () => Promise<PilotStart>;
+        onLock: () => void;
+    };
+};
 
 const sendLog = (text: string, type: 'info' | 'error' | 'success' | 'warning' = 'info') => {
     const timestamp = new Date().toLocaleTimeString();
@@ -45,20 +53,10 @@ const ASSIGNMENT_TIMEOUT_MS = 10000;
 const ASSIGNMENT_RETRIES = 2;
 const ASSIGNMENT_RETRY_PAUSE_MS = 1500;
 
-// I08: solo selección diaria; no controla la continuidad del recorrido activo.
-const getLimaDate = () => {
-    const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit',
-    }).formatToParts(new Date());
-    const part = (type: string) => parts.find(value => value.type === type)!.value;
-    return `${part('year')}-${part('month')}-${part('day')}`;
-};
-
 interface DailyAssignment {
     driverDni: string;
     date: string;
     busId: string;
-    assignmentId: string;
 }
 
 const queryDailyAssignment = async (driverDni: string) => {
@@ -89,7 +87,7 @@ const queryDailyAssignment = async (driverDni: string) => {
                 invalid = true;
                 return undefined;
             }
-            candidates.push({driverDni, date, busId: value.busId, assignmentId: child.key});
+            candidates.push({driverDni, date, busId: value.busId});
             return undefined;
         });
     }
@@ -114,6 +112,13 @@ const trackingIntent = {
 };
 // Notifica solo a las pantallas montadas; las operaciones no retienen sus setters.
 const publishTrackingState = () => DeviceEventEmitter.emit('PRO_TRACKING_STATE');
+export const subscribeToTrackingState = (listener: () => void) => {
+    const subscription = DeviceEventEmitter.addListener('PRO_TRACKING_STATE', listener);
+    return () => subscription.remove();
+};
+export const isTrackingBusy = () => trackingIntent.shouldRun || trackingIntent.sending ||
+    trackingIntent.starting !== null || trackingIntent.restarting !== null ||
+    trackingIntent.stopping !== null || trackingIntent.stopFailed || BackgroundJob.isRunning();
 const isCurrentRun = (generation: number) =>
     trackingIntent.shouldRun && trackingIntent.generation === generation;
 
@@ -318,7 +323,7 @@ const requestAllPermissions = async (): Promise<boolean> => {
     return true;
 };
 
-export const SendCoordinates = ({ driverDni }: Props) => {
+export const SendCoordinates = ({ driverDni = '', technical }: Props) => {
     const [isSending, setIsSending] = useState(trackingIntent.sending);
     const [isStarting, setIsStarting] = useState(trackingIntent.starting !== null || trackingIntent.restarting !== null);
     const [isStopping, setIsStopping] = useState(trackingIntent.stopping !== null);
@@ -332,7 +337,6 @@ export const SendCoordinates = ({ driverDni }: Props) => {
     
     // T11: Nuevos estados para la auto-asignación
     const [busId, setBusId] = useState<string | null>(null);
-    const [asignacionId, setAsignacionId] = useState<string | null>(null);
     const [loadingAssignment, setLoadingAssignment] = useState(true);
     const [driverName, setDriverName] = useState<string | null>(null);
 
@@ -345,6 +349,9 @@ export const SendCoordinates = ({ driverDni }: Props) => {
     const validatedAssignmentRef = useRef<DailyAssignment | null>(null);
     const assignmentDriverRef = useRef(driverDni);
     assignmentDriverRef.current = driverDni;
+    const technicalUidRef = useRef(technical?.uid);
+    technicalUidRef.current = technical?.uid;
+    const technicalMode = technical !== undefined;
 
     const [showDebug, setShowDebug] = useState(false);
     const { width: viewportWidth, fontScale } = useWindowDimensions();
@@ -402,7 +409,6 @@ export const SendCoordinates = ({ driverDni }: Props) => {
                     }
                     validatedAssignmentRef.current = r.assignment;
                     setBusId(r.assignment?.busId ?? null);
-                    setAsignacionId(r.assignment?.assignmentId ?? null);
                     if (r.assignment) {
                         sendLog(`Bus asignado: ${r.assignment.busId} (datos disponibles del SDK; no certifica actualización remota)`, "success");
                     } else {
@@ -468,7 +474,7 @@ export const SendCoordinates = ({ driverDni }: Props) => {
         }
 
         // C4.3: Carga de la asignación con timeout y reintento acotado (ver loadAssignment)
-        loadAssignment();
+        if (!technicalMode) loadAssignment();
 
         return () => {
             logSubscription.remove();
@@ -476,7 +482,7 @@ export const SendCoordinates = ({ driverDni }: Props) => {
             trackingSubscription.remove();
             appStateSub.remove();
         };
-    }, [driverDni, loadAssignment]);
+    }, [driverDni, loadAssignment, technicalMode]);
 
     // C3: Arranca el BackgroundJob (usado por INICIAR y por el reinicio automático)
     const startBackgroundJob = useCallback(async (generation: number) => {
@@ -573,6 +579,9 @@ export const SendCoordinates = ({ driverDni }: Props) => {
     const startProcess = async () => {
         if (trackingIntent.starting !== null || trackingIntent.restarting !== null ||
             trackingIntent.stopping !== null || trackingIntent.stopFailed || BackgroundJob.isRunning()) return;
+        const uid = technical?.uid;
+        const sameTechnicalSession = () => Boolean(uid && technicalUidRef.current === uid && auth().currentUser?.uid === uid);
+        if (technical && !sameTechnicalSession()) return;
 
         const generation = ++trackingIntent.generation;
         trackingIntent.shouldRun = true;
@@ -590,6 +599,33 @@ export const SendCoordinates = ({ driverDni }: Props) => {
                 return;
             }
 
+            if (technical) {
+                if (!uid || !sameTechnicalSession()) {
+                    trackingIntent.shouldRun = false;
+                    return;
+                }
+                const result = await technical.resolveStart();
+                if (!isCurrentRun(generation)) return;
+                if ('problem' in result) {
+                    trackingIntent.shouldRun = false;
+                    Alert.alert('No se pudo iniciar', result.problem === 'denied'
+                        ? 'El teléfono no está autorizado.' : result.problem === 'invalid-bus'
+                            ? 'No hay un bus operativo válido. Comunícate con la oficina.'
+                            : 'No se pudo verificar el bus operativo. Revisa la conexión y vuelve a intentarlo.');
+                    return;
+                }
+                if (!sameTechnicalSession()) {
+                    trackingIntent.shouldRun = false;
+                    return;
+                }
+                if (result.offline) sendLog('Inicio sin conexión con la última placa verificada hoy.', 'warning');
+                // El parámetro histórico del servicio identifica al dispositivo, nunca al conductor visual.
+                trackingIntent.run = {driverDni: uid, busId: result.busId};
+                sendLog("Iniciando servicio Android");
+                await startBackgroundJob(generation);
+                return;
+            }
+
             let assignment: DailyAssignment | null = null;
             try {
                 const result = await withTimeout(queryDailyAssignment(driverDni), ASSIGNMENT_TIMEOUT_MS);
@@ -598,7 +634,6 @@ export const SendCoordinates = ({ driverDni }: Props) => {
                 validatedAssignmentRef.current = result.assignment;
                 assignment = result.assignment;
                 setBusId(assignment?.busId ?? null);
-                setAsignacionId(assignment?.assignmentId ?? null);
                 if (!assignment) {
                     trackingIntent.shouldRun = false;
                     Alert.alert('Bloqueo', result.problem!);
@@ -723,10 +758,47 @@ export const SendCoordinates = ({ driverDni }: Props) => {
         }
     };
 
-    const hasTrackingControls = isSending || isStarting || isStopping || stopFailed;
+    const hasTrackingControls = isSending || isStarting || isStopping || stopFailed || (technicalMode && isTrackingBusy());
     const trackingActive = isSending && !isStarting && !isStopping && !stopFailed;
     const showStopFailure = stopFailed && !isStopping;
-    const displayedBusId = hasTrackingControls && trackingIntent.run ? trackingIntent.run.busId : busId;
+    const displayedBusId = hasTrackingControls && trackingIntent.run ? trackingIntent.run.busId : technical ? technical.busId : busId;
+
+    if (technical) {
+        return (
+            <View style={styles.technicalLayout}>
+                <View>
+                    <View style={[styles.statusSection, showStopFailure && styles.statusSectionError]}>
+                        <View style={[styles.statusDot, showStopFailure ? styles.statusDotError : trackingActive ? styles.statusDotActive : styles.statusDotInactive]} />
+                        <Text style={[styles.statusText, showStopFailure ? styles.statusTextError : trackingActive ? styles.statusTextActive : styles.statusTextInactive]}>
+                            {isStopping ? 'Deteniendo…' : stopFailed ? 'No se pudo completar la detención' : isStarting ? 'Iniciando…' : isSending ? 'Servicio de ubicación activo' : 'Detenido'}
+                        </Text>
+                    </View>
+                    <Text style={styles.operatingPlate}>{displayedBusId || 'Por verificar'}</Text>
+                </View>
+                <View style={styles.technicalDrivers}>
+                    {technical.uid && <MonthlyDrivers key={technical.uid} active={hasTrackingControls} />}
+                </View>
+                <View style={styles.technicalActions}>
+                    {recoveryFailed && <Text style={styles.errorText}>El envío de ubicación se detuvo y no pudo recuperarse automáticamente. Presiona INICIAR para reintentar.</Text>}
+                    {hasTrackingControls ? (
+                        <Pressable onPress={stopProcess} style={[styles.btnStop, styles.btnStopSecondary]} accessibilityLabel="DETENER RECORRIDO">
+                            <MaterialCommunityIcons name="stop" size={20} color={COLORS.danger} style={styles.btnIcon} accessible={false} />
+                            <Text style={styles.btnStopSecondaryText}>DETENER RECORRIDO</Text>
+                        </Pressable>
+                    ) : technical.uid ? <>
+                        <Pressable onPress={startProcess} style={[styles.btnStart, styles.technicalStart]} accessibilityLabel="INICIAR RECORRIDO">
+                            <MaterialCommunityIcons name="play" size={20} color="#06283D" style={styles.btnIcon} accessible={false} />
+                            <Text style={[styles.btnText, styles.btnTextStart]}>INICIAR RECORRIDO</Text>
+                        </Pressable>
+                        <Pressable onPress={technical.onLock} style={[styles.btnLogout, styles.technicalLock]} accessibilityLabel="BLOQUEAR APP">
+                            <MaterialCommunityIcons name="lock-outline" size={20} color={COLORS.textMuted} style={styles.btnIcon} accessible={false} />
+                            <Text style={styles.btnLogoutText}>BLOQUEAR APP</Text>
+                        </Pressable>
+                    </> : null}
+                </View>
+            </View>
+        );
+    }
 
     return (
         <View style={styles.container}>
@@ -734,14 +806,14 @@ export const SendCoordinates = ({ driverDni }: Props) => {
                 contentContainerStyle={styles.scrollContent}
                 keyboardShouldPersistTaps="handled"
             >
-                {loadingAssignment && !hasTrackingControls ? (
+                {!technicalMode && loadingAssignment && !hasTrackingControls ? (
                     <View style={styles.loadingContainer}>
                         <ActivityIndicator size="large" color={COLORS.primary} />
                         <Text style={styles.loadingText}>
                             {retrying ? 'Problemas de conexión. Reintentando…' : 'Cargando asignación...'}
                         </Text>
                     </View>
-                ) : assignmentError && !hasTrackingControls ? (
+                ) : !technicalMode && assignmentError && !hasTrackingControls ? (
                     // C4.3: Se agotaron los reintentos — tarjeta visible, nunca atrapar al conductor.
                     // CERRAR SESIÓN siempre accesible. REINTENTAR dispara un nuevo ciclo de 2 intentos.
                     <View style={styles.errorCard}>
@@ -773,24 +845,26 @@ export const SendCoordinates = ({ driverDni }: Props) => {
                             </Text>
                         </View>
 
-                        <View style={styles.infoCard}>
+                        {technicalMode ? <Text style={styles.operatingPlate}>{displayedBusId || 'Por verificar'}</Text> : <View style={styles.infoCard}>
                             <View style={styles.cardHeader}>
                                 <Text style={styles.cardTitle}>Información del viaje</Text>
                             </View>
+                            {!technicalMode && <>
+                                <View style={[styles.infoRow, stackInfoRows && styles.infoRowStacked]}>
+                                    <Text style={[styles.infoLabel, stackInfoRows && styles.infoLabelStacked]}>Conductor asignado</Text>
+                                    <Text style={[styles.infoValue, stackInfoRows && styles.infoValueStacked]}>{driverName || driverDni}</Text>
+                                </View>
+                                <View style={styles.divider} />
+                            </>}
                             <View style={[styles.infoRow, stackInfoRows && styles.infoRowStacked]}>
-                                <Text style={[styles.infoLabel, stackInfoRows && styles.infoLabelStacked]}>Conductor asignado</Text>
-                                <Text style={[styles.infoValue, stackInfoRows && styles.infoValueStacked]}>{driverName || driverDni}</Text>
-                            </View>
-                            <View style={styles.divider} />
-                            <View style={[styles.infoRow, stackInfoRows && styles.infoRowStacked]}>
-                                <Text style={[styles.infoLabel, stackInfoRows && styles.infoLabelStacked]}>Vehículo asignado</Text>
+                                <Text style={[styles.infoLabel, stackInfoRows && styles.infoLabelStacked]}>{technicalMode ? (hasTrackingControls && trackingIntent.run ? 'Bus del recorrido' : 'Bus operativo') : 'Vehículo asignado'}</Text>
                                 <Text style={[styles.infoValue, stackInfoRows && styles.infoValueStacked, !displayedBusId && styles.infoValueMuted]}>
-                                    {displayedBusId || 'Sin asignación'}
+                                    {displayedBusId || (technicalMode ? 'Por verificar' : 'Sin asignación')}
                                 </Text>
                             </View>
-                        </View>
+                        </View>}
 
-                        {!displayedBusId && !isSending && (
+                        {!technicalMode && !displayedBusId && !isSending && (
                             <Text style={styles.errorText}>
                                 No tienes un bus asignado para hoy. Contacta a la oficina.
                             </Text>
@@ -805,11 +879,11 @@ export const SendCoordinates = ({ driverDni }: Props) => {
                         {hasTrackingControls ? (
                             <Pressable
                                 onPress={stopProcess}
-                                style={styles.btnStop}
+                                style={technicalMode ? [styles.btnStop, styles.btnStopSecondary] : styles.btnStop}
                                 accessibilityLabel="DETENER RECORRIDO"
                             >
-                                <MaterialCommunityIcons name="stop" size={20} color={COLORS.white} style={styles.btnIcon} accessible={false} />
-                                <Text style={styles.btnText}>DETENER RECORRIDO</Text>
+                                <MaterialCommunityIcons name="stop" size={20} color={technicalMode ? COLORS.danger : COLORS.white} style={styles.btnIcon} accessible={false} />
+                                <Text style={technicalMode ? styles.btnStopSecondaryText : styles.btnText}>DETENER RECORRIDO</Text>
                             </Pressable>
                         ) : (
                             <>
@@ -825,15 +899,15 @@ export const SendCoordinates = ({ driverDni }: Props) => {
                                 <Pressable
                                     onPress={handleLogout}
                                     style={styles.btnLogout}
-                                    accessibilityLabel="CERRAR SESIÓN"
+                                    accessibilityLabel={technicalMode ? 'BLOQUEAR APP' : 'CERRAR SESIÓN'}
                                 >
-                                    <MaterialCommunityIcons name="logout" size={20} color={COLORS.textMuted} style={styles.btnIcon} accessible={false} />
-                                    <Text style={styles.btnLogoutText}>CERRAR SESIÓN</Text>
+                                    <MaterialCommunityIcons name={technicalMode ? 'lock-outline' : 'logout'} size={20} color={COLORS.textMuted} style={styles.btnIcon} accessible={false} />
+                                    <Text style={styles.btnLogoutText}>{technicalMode ? 'BLOQUEAR APP' : 'CERRAR SESIÓN'}</Text>
                                 </Pressable>
                             </>
                         )}
 
-                        <View style={styles.debugSection}>
+                        {!technicalMode && <View style={styles.debugSection}>
                             <View style={styles.debugCard}>
                                 <Pressable
                                     accessibilityRole="button"
@@ -895,7 +969,7 @@ export const SendCoordinates = ({ driverDni }: Props) => {
                                     </View>
                                 )}
                             </View>
-                        </View>
+                        </View>}
                     </>
                 )}
             </ScrollView>
@@ -904,6 +978,30 @@ export const SendCoordinates = ({ driverDni }: Props) => {
 };
 
 const styles = StyleSheet.create({
+    technicalLayout: {flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 24, backgroundColor: COLORS.surface},
+    technicalDrivers: {flexShrink: 1, minHeight: 0},
+    technicalActions: {paddingTop: 12},
+    technicalStart: {minHeight: 72},
+    technicalLock: {minHeight: 56},
+    operatingPlate: {
+        fontFamily: TYPOGRAPHY.primary.bold,
+        fontSize: 30,
+        color: COLORS.textTitle,
+        textAlign: 'center',
+        marginBottom: 20,
+    },
+    btnStopSecondary: {
+        alignSelf: 'center',
+        minHeight: 52,
+        paddingHorizontal: 22,
+        paddingVertical: 12,
+        marginTop: 20,
+        backgroundColor: COLORS.white,
+        borderWidth: 1,
+        borderColor: COLORS.danger,
+        elevation: 0,
+    },
+    btnStopSecondaryText: {fontFamily: TYPOGRAPHY.primary.bold, fontSize: 16, color: COLORS.danger},
     container: {
         flex: 1,
         backgroundColor: COLORS.surface,

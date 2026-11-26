@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import auth, { type FirebaseAuthTypes } from '@react-native-firebase/auth';
-import { checkPilotAuthorization, credentialError, isFourDigits, pinStore } from '../services/pilotAccess';
+import { credentialError, isFourDigits, pinStore, type Authorization, type PilotUser } from '../services/pilotAccess';
 import { COLORS } from '../shared/theme/colors';
 import { TYPOGRAPHY } from '../shared/theme/typography';
 
-type Phase = 'checking' | 'connection' | 'revoked' | 'setup' | 'confirm' | 'locked' | 'limited' | 'unlocked' | 'recovery';
+type Phase = 'checking' | 'connection' | 'revoked' | 'setup' | 'confirm' | 'locked' | 'limited' | 'recovery';
 const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
 const storageError = 'No se pudo acceder al PIN local. Contacta a la oficina.';
 
@@ -18,7 +18,12 @@ function Action({ title, onPress, disabled = false, secondary = false }: {
   </Pressable>;
 }
 
-export function PilotAccessScreen({ user }: { user: FirebaseAuthTypes.User | null }) {
+export function PilotAccessScreen({ user, inspect, onUnlock, denied }: {
+  user: FirebaseAuthTypes.User | null;
+  inspect: (user: PilotUser) => Promise<Authorization>;
+  onUnlock: (uid: string) => void;
+  denied: boolean;
+}) {
   const [phase, setPhase] = useState<Phase>('checking');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -29,6 +34,8 @@ export function PilotAccessScreen({ user }: { user: FirebaseAuthTypes.User | nul
   const [retry, setRetry] = useState(0);
   const inFlight = useRef(false);
   const mounted = useRef(true);
+  const deniedRef = useRef(denied);
+  deniedRef.current = denied;
 
   useEffect(() => {
     mounted.current = true;
@@ -45,7 +52,7 @@ export function PilotAccessScreen({ user }: { user: FirebaseAuthTypes.User | nul
       if (checking || inFlight.current) return;
       checking = true;
       try {
-        const result = await checkPilotAuthorization(user);
+        const result = await inspect(user);
         if (!active || auth().currentUser?.uid !== user.uid) return;
         if (result === 'denied') {
           setPhase('revoked');
@@ -80,7 +87,16 @@ export function PilotAccessScreen({ user }: { user: FirebaseAuthTypes.User | nul
     const sub = AppState.addEventListener('change', state => { if (state === 'active') check(); });
     const timer = setInterval(() => { if (AppState.currentState === 'active') check(); }, 30000);
     return () => { active = false; sub.remove(); clearInterval(timer); };
-  }, [user, retry]);
+  }, [user, retry, inspect]);
+
+  useEffect(() => {
+    if (!denied || !user) return;
+    setPhase('revoked');
+    setPin('');
+    setFirstPin('');
+    setPassword('');
+    pinStore?.setRevoked(user.uid, true).catch(() => setMessage(storageError));
+  }, [denied, user]);
 
   const run = async (operation: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -102,7 +118,7 @@ export function PilotAccessScreen({ user }: { user: FirebaseAuthTypes.User | nul
       }
       if (!user.email) return;
       await user.reauthenticateWithCredential(auth.EmailAuthProvider.credential(user.email, password));
-      const result = await checkPilotAuthorization(user);
+      const result = await inspect(user);
       if (!mounted.current || auth().currentUser?.uid !== user.uid) return;
       if (result === 'denied') {
         setPhase('revoked');
@@ -136,12 +152,14 @@ export function PilotAccessScreen({ user }: { user: FirebaseAuthTypes.User | nul
         }
         await pinStore.configure(user.uid, pin);
         setFirstPin('');
-        setPhase(previous => previous === 'confirm' ? 'locked' : previous);
+        if (mounted.current && !deniedRef.current && auth().currentUser?.uid === user.uid) onUnlock(user.uid);
         return;
       }
       const result = await pinStore.verify(user.uid, pin);
       if (result === 'incorrect') setMessage('PIN incorrecto. Intenta de nuevo.');
-      else setPhase(previous => previous === 'locked' ? result : previous);
+      else if (result === 'unlocked') {
+        if (mounted.current && !denied && auth().currentUser?.uid === user.uid) onUnlock(user.uid);
+      } else setPhase(previous => previous === 'locked' ? result : previous);
     } catch { setMessage(storageError); }
   });
 
@@ -151,11 +169,11 @@ export function PilotAccessScreen({ user }: { user: FirebaseAuthTypes.User | nul
   const title = !user ? 'Configurar PILOTO' : ({
     checking: 'Verificando acceso', connection: 'No se pudo verificar el acceso', revoked: 'Teléfono no autorizado',
     setup: 'Elige un PIN', confirm: 'Confirma el PIN', locked: 'Desbloquear PILOTO',
-    limited: 'Demasiados intentos', unlocked: 'PILOTO desbloqueado', recovery: 'Recuperar acceso',
+    limited: 'Demasiados intentos', recovery: 'Recuperar acceso',
   })[phase];
 
   return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-    <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+    {phase !== 'locked' && <Text accessibilityRole="header" style={styles.title}>{title}</Text>}
     <View style={styles.formSection}>
     {enteringCredentials && <>
       {!user && <TextInput accessibilityLabel="Correo técnico" style={styles.input} value={email} onChangeText={setEmail}
@@ -168,7 +186,7 @@ export function PilotAccessScreen({ user }: { user: FirebaseAuthTypes.User | nul
       }} />}
     </>}
     {keypad && <>
-      <Text style={styles.body}>{phase === 'confirm' ? 'Vuelve a ingresar los cuatro dígitos.' : 'Ingresa cuatro dígitos.'}</Text>
+      {phase !== 'locked' && <Text style={styles.body}>{phase === 'confirm' ? 'Vuelve a ingresar los cuatro dígitos.' : 'Ingresa cuatro dígitos.'}</Text>}
       <Text style={styles.dots} accessibilityLabel={`${pin.length} de 4 dígitos ingresados`}>{'● '.repeat(pin.length)}{'○ '.repeat(4 - pin.length)}</Text>
       <View style={styles.keypad}>
         {digits.map(key => key ? <Pressable key={key} accessibilityRole="button" accessibilityLabel={key === '⌫' ? 'Borrar dígito' : key}
@@ -181,11 +199,6 @@ export function PilotAccessScreen({ user }: { user: FirebaseAuthTypes.User | nul
     {user && (phase === 'locked' || phase === 'limited') && <Action title="Olvidé el PIN" secondary disabled={busy} onPress={() => {
       setPin(''); setMessage(''); setPhase('recovery');
     }} />}
-    {user && phase === 'unlocked' && <>
-      <Text style={styles.body}>El seguimiento aún no está disponible.</Text>
-      {/* R04–R05 no monta el motor técnico: no hay recorrido técnico en curso. */}
-      <Action title="BLOQUEAR APP" onPress={() => { setMessage(''); setPhase('locked'); }} />
-    </>}
     {user && (phase === 'connection' || phase === 'revoked') && <>
       <Text style={styles.body}>{phase === 'revoked' ? 'Comunícate con la oficina para habilitar este teléfono.' : 'Verifica la conexión e inténtalo de nuevo.'}</Text>
       <Action title="Reintentar" secondary disabled={busy} onPress={() => { setMessage(''); setPhase('checking'); setRetry(n => n + 1); }} />

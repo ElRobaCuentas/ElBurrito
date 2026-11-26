@@ -2,14 +2,31 @@ import React from 'react';
 import TestRenderer, {act} from 'react-test-renderer';
 import {DriverApp} from '../src/DriverApp';
 import {PilotAccessScreen} from '../src/screen/PilotAccessScreen';
+import {SendCoordinates} from '../src/screen/SendCoordinates';
 
 const mockSetUserId = jest.fn();
 const mockOnAuthStateChanged = jest.fn();
 const mockUnsubscribe = jest.fn();
+const mockSignOut = jest.fn();
+let mockAuthUser: AuthUser;
+let mockTrackingBusy = false;
+let mockTrackingListener: () => void;
 
 jest.mock('@react-native-firebase/auth', () => ({
   __esModule: true,
-  default: () => ({onAuthStateChanged: mockOnAuthStateChanged}),
+  default: () => ({onAuthStateChanged: mockOnAuthStateChanged, currentUser: mockAuthUser, signOut: mockSignOut}),
+}));
+jest.mock('@react-native-firebase/database', () => ({
+  __esModule: true,
+  default: () => ({ref: () => ({on: jest.fn(), off: jest.fn()})}),
+}));
+jest.mock('../src/screen/SendCoordinates', () => ({
+  SendCoordinates: () => null,
+  isTrackingBusy: () => mockTrackingBusy,
+  subscribeToTrackingState: (listener: () => void) => {
+    mockTrackingListener = listener;
+    return () => {};
+  },
 }));
 jest.mock('@react-native-firebase/crashlytics', () => ({
   __esModule: true,
@@ -36,6 +53,7 @@ describe('I11: identidad de Crashlytics sin bloquear el auth gate', () => {
 
   const emitAuth = async (currentUser: AuthUser) => {
     await act(async () => {
+      mockAuthUser = currentUser;
       notify(currentUser);
     });
   };
@@ -44,6 +62,9 @@ describe('I11: identidad de Crashlytics sin bloquear el auth gate', () => {
   };
 
   beforeEach(async () => {
+    mockTrackingBusy = false;
+    mockAuthUser = null;
+    mockSignOut.mockClear();
     mockSetUserId.mockReset().mockResolvedValue(null);
     mockUnsubscribe.mockReset();
     mockOnAuthStateChanged.mockReset().mockImplementation(callback => {
@@ -110,5 +131,26 @@ describe('I11: identidad de Crashlytics sin bloquear el auth gate', () => {
     await emitAuth(null);
     expectScreen(false);
     expect(mockSetUserId.mock.calls).toEqual([['uid-ficticio-1'], ['']]);
+  });
+
+  it('conserva el supervisor ante pérdida de sesión y al volver al PIN', async () => {
+    const account = user('pilot');
+    await emitAuth(account);
+    expect(renderer.root.findAllByType(SendCoordinates)).toHaveLength(0);
+    await act(async () => renderer.root.findByType(PilotAccessScreen).props.onUnlock(account.uid));
+    const supervisor = renderer.root.findByType(SendCoordinates);
+    await act(async () => { mockTrackingBusy = true; mockTrackingListener(); });
+    await act(async () => supervisor.props.technical.onLock());
+    expect(supervisor.props.technical.uid).toBe('pilot');
+    await emitAuth(null);
+    expect(renderer.root.findByType(SendCoordinates)).toBe(supervisor);
+    expect(supervisor.props.technical.uid).toBeUndefined();
+    await act(async () => { mockTrackingBusy = false; mockTrackingListener(); });
+    await emitAuth(account);
+    await act(async () => renderer.root.findByType(PilotAccessScreen).props.onUnlock(account.uid));
+    await act(async () => supervisor.props.technical.onLock());
+    expect(renderer.root.findByType(SendCoordinates)).toBe(supervisor);
+    expect(supervisor.props.technical.uid).toBeUndefined();
+    expect(mockSignOut).not.toHaveBeenCalled();
   });
 });

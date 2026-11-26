@@ -2,7 +2,7 @@ import React from 'react';
 import { AppState, TextInput } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 import { PilotAccessScreen } from '../src/screen/PilotAccessScreen';
-import { checkPilotAuthorization, pinStore } from '../src/services/pilotAccess';
+import { pinStore, type Authorization } from '../src/services/pilotAccess';
 import type { FirebaseAuthTypes } from '@react-native-firebase/auth';
 
 const mockSignOut = jest.fn();
@@ -15,19 +15,21 @@ jest.mock('@react-native-firebase/auth', () => ({
   }),
 }));
 jest.mock('../src/services/pilotAccess', () => ({
-  checkPilotAuthorization: jest.fn(),
   isFourDigits: (pin: string) => /^\d{4}$/.test(pin),
   pinStore: { status: jest.fn(), setRevoked: jest.fn(), configure: jest.fn(), verify: jest.fn() },
 }));
 
 const user = { uid: 'pilot', email: 'pilot@example.invalid', reauthenticateWithCredential: mockReauthenticate } as unknown as FirebaseAuthTypes.User;
-const check = jest.mocked(checkPilotAuthorization);
+const check = jest.fn<Promise<Authorization>, []>();
+const unlock = jest.fn();
 const store = jest.mocked(pinStore!);
 
 describe('Acceso técnico de PILOTO', () => {
   let screen: ReturnType<typeof TestRenderer.create>;
   const has = (text: string) => JSON.stringify(screen.toJSON()).includes(text);
-  const mount = async () => { await act(async () => { screen = TestRenderer.create(<PilotAccessScreen user={user} />); }); };
+  const mount = async () => { await act(async () => {
+    screen = TestRenderer.create(<PilotAccessScreen user={user} inspect={check} onUnlock={unlock} denied={false} />);
+  }); };
   const press = async (label: string) => {
     const control = screen.root.findAll(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function')[0];
     if (!control) throw new Error(`Control ausente: ${label}`);
@@ -53,20 +55,19 @@ describe('Acceso técnico de PILOTO', () => {
     await enter('1234'); await press('Continuar');
     await enter('1234'); await press('Continuar');
     expect(store.configure).toHaveBeenCalledWith('pilot', '1234');
-    expect(has('Desbloquear PILOTO')).toBe(true);
+    expect(unlock).toHaveBeenCalledWith('pilot');
   });
 
-  it('permite desbloquear sin conexión tras remontar, y bloquea sin cerrar Auth', async () => {
+  it('entrega el acceso al supervisor solo después de un PIN correcto, incluso sin conexión', async () => {
     check.mockResolvedValue('unavailable');
     store.status.mockResolvedValue('locked');
     store.verify.mockResolvedValueOnce('incorrect').mockResolvedValueOnce('unlocked');
     await mount();
     await enter('1235'); await press('Desbloquear');
     expect(has('PIN incorrecto')).toBe(true);
+    expect(unlock).not.toHaveBeenCalled();
     await enter('1234'); await press('Desbloquear');
-    expect(has('El seguimiento aún no está disponible')).toBe(true);
-    await press('BLOQUEAR APP');
-    expect(has('Desbloquear PILOTO')).toBe(true);
+    expect(unlock).toHaveBeenCalledWith('pilot');
     expect(mockSignOut).not.toHaveBeenCalled();
     await act(async () => screen.unmount());
     await mount();
@@ -98,6 +99,6 @@ describe('Acceso técnico de PILOTO', () => {
     expect(mockReauthenticate).toHaveBeenCalledTimes(1);
     expect(has('Elige un PIN')).toBe(true);
     expect(store.configure).not.toHaveBeenCalled();
-    expect(has('PILOTO desbloqueado')).toBe(false);
+    expect(unlock).not.toHaveBeenCalled();
   });
 });
