@@ -31,7 +31,7 @@ function env(changes: Partial<Env> = {}): Env {
   return {
     PULSO_EXECUTION: 'cloudflare', PULSO_LOCAL_ONLY: 'false', PULSO_MEMORY: 'd1', PULSO_DB: db,
     PULSO_SCHEDULE_ENABLED: 'true', PULSO_CENTRAL_ORIGIN: central,
-    RTDB_MODE: 'operative-public', RTDB_ORIGIN: sourceOrigin, RTDB_NAMESPACE: 'burritounmsm-default-rtdb', BUS_ID: 'AHK-459',
+    RTDB_MODE: 'operative-public', RTDB_ORIGIN: sourceOrigin, RTDB_NAMESPACE: 'burritounmsm-default-rtdb',
     PUBLICATION_STALE_AFTER_MS: '180000', RECOVERY_CONFIRMATIONS_REQUIRED: '2', MAX_FUTURE_SKEW_MS: '5000', READ_TIMEOUT_MS: '5000',
     PULSO_ADMIN_PROJECT_ID: 'burritounmsm', PULSO_ADMIN_RTDB_ORIGIN: sourceOrigin,
     PULSO_ADMIN_RTDB_NAMESPACE: 'burritounmsm-default-rtdb', ...changes,
@@ -51,10 +51,10 @@ const simulatedFetch: typeof fetch = async (input, init) => {
   assert.equal(init?.method, 'GET');
   assert.equal(init?.body, undefined);
   calls.push(url.pathname);
-  if (url.pathname === '/ubicacion_buses/AHK-459.json') {
+  if (url.pathname === '/ubicacion_buses.json') {
     assert.equal(url.search, '');
     assert.equal(init?.headers && new Headers(init.headers).get('Authorization'), null);
-    return sourceUnavailable ? new Response('PRIVATE source error', { status: 503 }) : Response.json(source);
+    return sourceUnavailable ? new Response('PRIVATE source error', { status: 503 }) : Response.json({ 'AHK-459': source });
   }
   assert.equal(url.pathname, '/administradores/test-admin.json');
   assert.equal(url.searchParams.get('auth'), token);
@@ -62,7 +62,7 @@ const simulatedFetch: typeof fetch = async (input, init) => {
 };
 
 async function snapshot() {
-  return JSON.stringify(await Promise.all(['tracking_state', 'tracking_observations', 'tracking_incidents']
+  return JSON.stringify(await Promise.all(['tracking_state', 'tracking_observations', 'tracking_incidents', 'service_checks']
     .map(async table => (await db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()).results)));
 }
 
@@ -73,14 +73,14 @@ before(async () => {
   proxy = await getPlatformProxy<Env>({ configPath: path.join(root, 'wrangler.jsonc'), environment: 'memory-local',
     remoteBindings: false, envFiles: [], persist: { path: scratch } });
   db = proxy.env.PULSO_DB!;
-  for (const file of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql']) {
+  for (const file of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql']) {
     const sql = await readFile(path.join(root, 'migrations', file), 'utf8');
     await db.batch(sql.split(';').map(v => v.trim()).filter(Boolean).map(v => db.prepare(v)));
   }
   globalThis.fetch = simulatedFetch;
 });
 beforeEach(async () => {
-  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state'].map(table => db.prepare(`DELETE FROM ${table}`)));
+  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks'].map(table => db.prepare(`DELETE FROM ${table}`)));
   source = { isActive: true, timestamp: NOW, latitude: -12, longitude: -77 };
   sourceUnavailable = false;
   adminStatus = 200;
@@ -117,12 +117,13 @@ describe('Cloudflare preparado, sin transporte real ni D1 remota', () => {
     assert.deepEqual(calls, []);
     assert.equal(await snapshot(), before);
     const result = await runScheduledCheck(env(), { now: () => NOW });
-    assert.equal(result.continuity, 'persisted');
+    const [bus] = result.buses;
+    assert.equal(bus.continuity, 'persisted');
     assert.equal(result.mode, 'operative-public');
     assert.equal(result.authentication, 'public-no-token');
-    assert.equal(result.source.status, 'ok');
-    assert.equal(result.evaluation.classification, 'active-publishing');
-    assert.equal(result.memory?.revision, 1);
+    assert.equal(result.service.status, 'ok');
+    assert.equal(bus.evaluation.classification, 'active-publishing');
+    assert.equal(bus.memory?.revision, 1);
     assert.equal(calls.length, 1);
   });
 
@@ -134,7 +135,7 @@ describe('Cloudflare preparado, sin transporte real ni D1 remota', () => {
       { PULSO_SCHEDULE_ENABLED: undefined }, { PULSO_SCHEDULE_ENABLED: 'TRUE' },
       { PULSO_CENTRAL_ORIGIN: '' }, { PULSO_CENTRAL_ORIGIN: 'http://central.test.invalid' },
       { PULSO_CENTRAL_ORIGIN: `${central}/path` }, { PULSO_CENTRAL_ORIGIN: 'https://localhost' },
-      { RTDB_MODE: 'local-authenticated' }, { RTDB_ORIGIN: 'https://other.invalid' }, { BUS_ID: '' },
+      { RTDB_MODE: 'local-authenticated' }, { RTDB_ORIGIN: 'https://other.invalid' }, { RTDB_NAMESPACE: '' },
       { PUBLICATION_STALE_AFTER_MS: '60000' }, { RECOVERY_CONFIRMATIONS_REQUIRED: '1' },
       { MAX_FUTURE_SKEW_MS: undefined }, { READ_TIMEOUT_MS: '' },
       { PULSO_ADMIN_PROJECT_ID: undefined }, { PULSO_ADMIN_RTDB_NAMESPACE: 'other' },
@@ -154,10 +155,10 @@ describe('Cloudflare preparado, sin transporte real ni D1 remota', () => {
     await tick(NOW + 300000);
     assert.equal((await db.prepare('SELECT COUNT(*) n FROM tracking_incidents').first())?.n, 1);
     source = { isActive: true, timestamp: NOW + 360000 };
-    assert.equal((await tick(NOW + 360000)).evaluation.recoveryState, 'pending');
-    assert.equal((await tick(NOW + 420000)).evaluation.recoveryState, 'pending');
+    assert.equal((await tick(NOW + 360000)).buses[0].evaluation.recoveryState, 'pending');
+    assert.equal((await tick(NOW + 420000)).buses[0].evaluation.recoveryState, 'pending');
     source = { isActive: true, timestamp: NOW + 480000 };
-    assert.equal((await tick(NOW + 480000)).evaluation.recoveryState, 'confirmed');
+    assert.equal((await tick(NOW + 480000)).buses[0].evaluation.recoveryState, 'confirmed');
     assert.equal((await db.prepare('SELECT close_reason FROM tracking_incidents').first())?.close_reason, 'publications-recovered');
     source = { isActive: false };
     await tick(NOW + 540000);
@@ -228,7 +229,7 @@ describe('Cloudflare preparado, sin transporte real ni D1 remota', () => {
     assert.equal(response.headers.get('Vary'), 'Origin');
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const text = await response.text();
-    assert.equal(JSON.parse(text).status, 'observed');
+    assert.equal(JSON.parse(text).service.status, 'ok');
     for (const privateValue of ['PRIVATE', 'source_key', 'prior_state', token]) assert.ok(!text.includes(privateValue));
     assert.deepEqual(calls, ['/administradores/test-admin.json']);
     assert.equal(await snapshot(), before);

@@ -13,7 +13,7 @@
       "name": "pulso-monitor",
       "workers_dev": true,
       "preview_urls": false,
-      // Vigilancia autorizada cada minuto para el bus configurado.
+      // Vigilancia autorizada cada minuto del snapshot de ubicaciones.
       "triggers": { "crons": ["* * * * *"] },
       "d1_databases": [{
         "binding": "PULSO_DB",
@@ -30,7 +30,6 @@
         "RTDB_MODE": "operative-public",
         "RTDB_ORIGIN": "https://burritounmsm-default-rtdb.firebaseio.com",
         "RTDB_NAMESPACE": "burritounmsm-default-rtdb",
-        "BUS_ID": "AHK-459",
         "PUBLICATION_STALE_AFTER_MS": "180000",
         "RECOVERY_CONFIRMATIONS_REQUIRED": "2",
         "MAX_FUTURE_SKEW_MS": "5000",
@@ -57,7 +56,6 @@
         "RTDB_MODE": "local-authenticated",
         "RTDB_ORIGIN": "http://127.0.0.1:9000",
         "RTDB_NAMESPACE": "demo-pulso-memory",
-        "BUS_ID": "",
         "PUBLICATION_STALE_AFTER_MS": "180000",
         "RECOVERY_CONFIRMATIONS_REQUIRED": "2",
         "MAX_FUTURE_SKEW_MS": "5000",
@@ -72,7 +70,6 @@
         "RTDB_MODE": "operative-public",
         "RTDB_ORIGIN": "https://burritounmsm-default-rtdb.firebaseio.com",
         "RTDB_NAMESPACE": "burritounmsm-default-rtdb",
-        "BUS_ID": "",
         "PUBLICATION_STALE_AFTER_MS": "180000",
         "RECOVERY_CONFIRMATIONS_REQUIRED": "2",
         "MAX_FUTURE_SKEW_MS": "5000",

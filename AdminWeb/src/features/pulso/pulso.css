@@ -20,6 +20,10 @@
   gap: var(--sp-6);
 }
 
+.pulso-summary--single {
+  grid-template-columns: 1fr;
+}
+
 .pulso-summary .card {
   min-width: 0;
 }

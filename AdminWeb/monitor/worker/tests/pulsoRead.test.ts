@@ -25,7 +25,7 @@ function token(changes: Record<string, unknown> = {}, header: Record<string, unk
 function env(changes: Partial<Env> = {}): Env {
   return {
     PULSO_LOCAL_ONLY: 'true', PULSO_MEMORY: 'd1-local', PULSO_DB: db,
-    RTDB_MODE: 'local-authenticated', RTDB_ORIGIN: 'http://127.0.0.1:9000', RTDB_NAMESPACE: project, BUS_ID: 'API-TEST',
+    RTDB_MODE: 'local-authenticated', RTDB_ORIGIN: 'http://127.0.0.1:9000', RTDB_NAMESPACE: project,
     PUBLICATION_STALE_AFTER_MS: '180000', RECOVERY_CONFIRMATIONS_REQUIRED: '2', MAX_FUTURE_SKEW_MS: '5000', READ_TIMEOUT_MS: '1000',
     PULSO_ADMIN_PROJECT_ID: project, PULSO_ADMIN_RTDB_ORIGIN: 'http://127.0.0.1:9000', PULSO_ADMIN_RTDB_NAMESPACE: project,
     ...changes,
@@ -46,12 +46,12 @@ const admin = async (url: string, init: RequestInit) => {
 const api = (at = NOW, changes: Partial<Env> = {}) => handlePulsoRead(request(), env(changes), { fetchImpl: admin, now: () => at });
 async function check(at: number, data: unknown = { isActive: true, timestamp: at, latitude: -12.123456, longitude: -77.123456 }) {
   const result = await readAndEvaluate(env(), { now: () => at, auth: { getIdToken: async () => 'PRIVATE_SOURCE_TOKEN' },
-    fetchImpl: async () => data === 'outage' ? new Response('', { status: 503 }) : Response.json(data) });
-  assert.equal(result.source.status, data === 'outage' ? 'unavailable' : data === null ? 'missing' : 'ok');
+    fetchImpl: async () => data === 'outage' ? new Response('', { status: 503 }) : Response.json(data === null ? null : { 'API-TEST': data }) });
+  assert.equal(result.service.status, data === 'outage' ? 'unavailable' : 'ok');
   return result;
 }
 async function snapshot() {
-  return JSON.stringify(await Promise.all(['tracking_state', 'tracking_observations', 'tracking_incidents']
+  return JSON.stringify(await Promise.all(['tracking_state', 'tracking_observations', 'tracking_incidents', 'service_checks']
     .map(async table => (await db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()).results)));
 }
 
@@ -62,13 +62,13 @@ before(async () => {
   proxy = await getPlatformProxy<Env>({ configPath: path.join(root, 'wrangler.jsonc'), environment: 'memory-local',
     remoteBindings: false, envFiles: [], persist: { path: scratch } });
   db = proxy.env.PULSO_DB!;
-  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql']) {
+  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql']) {
     const sql = await readFile(path.join(root, 'migrations', name), 'utf8');
     await db.batch(sql.split(';').map(part => part.trim()).filter(Boolean).map(part => db.prepare(part)));
   }
 });
 beforeEach(async () => {
-  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state'].map(table => db.prepare(`DELETE FROM ${table}`)));
+  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks'].map(table => db.prepare(`DELETE FROM ${table}`)));
 });
 after(async () => { await proxy?.dispose(); if (scratch) await rm(scratch, { recursive: true, force: true }); });
 
@@ -168,24 +168,55 @@ describe('autorización delegada a las reglas de Firebase, sin credenciales nuev
 });
 
 describe('lectura exclusiva de datos persistidos en D1 local real', () => {
+  it('agrega varias placas desde una sola lectura y conserva el incidente al vaciarse la raíz', async () => {
+    let calls = 0;
+    const checked = await readAndEvaluate(env(), { now: () => NOW, auth: { getIdToken: async () => 'PRIVATE_SOURCE_TOKEN' },
+      fetchImpl: async () => {
+        calls++;
+        return Response.json({
+          'BUS-A': { isActive: true, timestamp: NOW - 240_000 },
+          'BUS-B': { isActive: true, timestamp: NOW },
+          'BUS-C': { isActive: false },
+          'BUS-D': { isActive: true, timestamp: 'invalid' },
+          'BUS-E': 42,
+        });
+      } });
+    assert.equal(calls, 1);
+    assert.deepEqual(checked.service.activeBuses, ['BUS-A', 'BUS-B', 'BUS-D']);
+    assert.deepEqual(checked.service.invalidBuses, ['BUS-D', 'BUS-E']);
+    assert.equal(checked.buses.find(bus => bus.busId === 'BUS-D')?.evaluation.classification, 'insufficient-data');
+    const loaded = (await api(NOW + 50)).body as any;
+    assert.equal(loaded.service.ageMs, 50);
+    assert.deepEqual(loaded.buses.map((bus: { busId: string }) => bus.busId), ['BUS-A', 'BUS-B', 'BUS-D', 'BUS-E']);
+    assert.equal(loaded.buses[3].lastCheck, null);
+    assert.equal(loaded.activeIncidents[0].busId, 'BUS-A');
+    await check(NOW + 60_000, null);
+    const emptyRoot = (await api(NOW + 60_000)).body as any;
+    assert.deepEqual(emptyRoot.service.activeBuses, []);
+    assert.equal(emptyRoot.buses[0].observedState.monitoringActive, true);
+    assert.equal(emptyRoot.buses[0].observedState.classification, 'insufficient-data');
+    assert.equal(emptyRoot.activeIncidents.length, 1);
+    assert.equal(emptyRoot.activeIncidents[0].id, loaded.activeIncidents[0].id);
+    assert.equal(emptyRoot.activeIncidents[0].closedAt, null);
+  });
   it('distingue D1 vacía de una comprobación guardada sin incidentes', async () => {
-    assert.deepEqual(await api(), { status: 200, body: { status: 'no-data', busId: 'API-TEST', observedState: null,
-      lastCheck: null, activeIncidents: [], recentIncidents: [] } });
+    assert.deepEqual(await api(), { status: 200, body: { service: null, buses: [], activeIncidents: [], recentIncidents: [] } });
     await check(NOW);
     const result = await api();
     assert.equal(result.status, 200);
     const body = result.body as any;
-    assert.equal(body.status, 'observed');
-    assert.equal(body.observedState.classification, 'active-publishing');
-    assert.equal(body.observedState.observedTripStartedAt, NOW);
-    assert.equal(body.lastCheck.evaluatedAt, NOW);
+    assert.equal(body.service.status, 'ok');
+    assert.deepEqual(body.service.activeBuses, ['API-TEST']);
+    assert.equal(body.buses[0].observedState.classification, 'active-publishing');
+    assert.equal(body.buses[0].observedState.observedTripStartedAt, NOW);
+    assert.equal(body.buses[0].lastCheck.evaluatedAt, NOW);
     assert.deepEqual(body.activeIncidents, []);
     assert.deepEqual(body.recentIncidents, []);
   });
   it('informa la antigüedad sin reevaluar ni cambiar el último estado observado', async () => {
     await check(NOW);
-    const recent = (await api(NOW + 180_000)).body as any;
-    const old = (await api(NOW + 180_001)).body as any;
+    const recent = ((await api(NOW + 180_000)).body as any).buses[0];
+    const old = ((await api(NOW + 180_001)).body as any).buses[0];
     assert.equal(recent.lastCheck.freshness, 'recent');
     assert.equal(old.lastCheck.freshness, 'old');
     assert.equal(old.lastCheck.ageMs, 180_001);
@@ -199,8 +230,8 @@ describe('lectura exclusiva de datos persistidos en D1 local real', () => {
     await check(NOW + 300_000, 'outage');
     const opened = (await api(NOW + 300_000)).body as any;
     assert.equal(opened.activeIncidents.length, 2);
-    assert.equal(opened.observedState.classification, 'source-unavailable');
-    assert.equal(opened.lastCheck.sourceStatus, 'unavailable');
+    assert.equal(opened.buses[0].observedState.classification, 'source-unavailable');
+    assert.equal(opened.buses[0].lastCheck.sourceStatus, 'unavailable');
     assert.ok(opened.activeIncidents.every((record: any) => record.durationMs === null));
     await check(NOW + 360_000);
     await check(NOW + 420_000);
@@ -224,23 +255,28 @@ describe('lectura exclusiva de datos persistidos en D1 local real', () => {
   });
   it('distingue DETENER de no haber observado actividad y conserva lo desconocido', async () => {
     await check(NOW, null);
-    assert.equal(((await api()).body as any).observedState.declaredActive, null);
-    await check(NOW + 1, { isActive: false });
-    const stopped = ((await api()).body as any).observedState;
+    assert.deepEqual(((await api()).body as any).buses, []);
+    await check(NOW + 1);
+    await check(NOW + 2, null);
+    const missing = ((await api(NOW + 2)).body as any).buses[0].observedState;
+    assert.equal(missing.classification, 'insufficient-data');
+    assert.equal(missing.monitoringActive, true);
+    await check(NOW + 3, { isActive: false });
+    const stopped = ((await api(NOW + 3)).body as any).buses[0].observedState;
     assert.equal(stopped.declaredActive, false);
     assert.equal(stopped.monitoringActive, false);
     assert.equal(stopped.observedTripStartedAt, null);
     assert.equal(stopped.classification, 'inactive-unconfirmed');
-    await check(NOW + 2, { isActive: true, timestamp: -1 });
-    assert.equal(((await api()).body as any).observedState.publicationTimestamp, null);
+    await check(NOW + 4, { isActive: true, timestamp: -1 });
+    assert.equal(((await api(NOW + 4)).body as any).buses[0].observedState.publicationTimestamp, null);
   });
   it('expone el inicio persistido sin reconstruir períodos anteriores ni cambiarlo por errores de fuente', async () => {
     await check(NOW);
     await check(NOW + 60_000, 'outage');
-    assert.equal(((await api(NOW + 60_000)).body as any).observedState.observedTripStartedAt, NOW);
+    assert.equal(((await api(NOW + 60_000)).body as any).buses[0].observedState.observedTripStartedAt, NOW);
     await db.prepare('UPDATE tracking_state SET observed_trip_started_at = NULL').run();
     await check(NOW + 120_000);
-    assert.equal(((await api(NOW + 120_000)).body as any).observedState.observedTripStartedAt, null);
+    assert.equal(((await api(NOW + 120_000)).body as any).buses[0].observedState.observedTripStartedAt, null);
   });
   it('aísla fuente y bus y no expone coordenadas, token, perfil, SQL ni estado interno', async () => {
     await check(NOW);
@@ -249,8 +285,8 @@ describe('lectura exclusiva de datos persistidos en D1 local real', () => {
     for (const secret of ['PRIVATE', '-12.123456', '-77.123456', 'prior_state', 'source_key', 'config_json', 'lastCheckId']) {
       assert.ok(!text.includes(secret), secret);
     }
-    assert.equal(((await api(NOW, { BUS_ID: 'OTHER' })).body as any).status, 'no-data');
-    assert.equal(((await api(NOW, { RTDB_NAMESPACE: 'demo-other' })).body as any).status, 'no-data');
+    assert.deepEqual(((await api(NOW, { RTDB_NAMESPACE: 'demo-other' })).body),
+      { service: null, buses: [], activeIncidents: [], recentIncidents: [] });
   });
   it('consulta solo SELECT y no altera snapshot, observaciones ni incidentes', async () => {
     await check(NOW);
@@ -262,7 +298,7 @@ describe('lectura exclusiva de datos persistidos en D1 local real', () => {
       batch: db.batch.bind(db),
     } as unknown as D1Database;
     assert.equal((await api(NOW + 240_000, { PULSO_DB: readOnly })).status, 200);
-    assert.equal(reads, 3);
+    assert.equal(reads, 4);
     assert.equal(await snapshot(), previous);
   });
   it('no transforma D1 ausente, errores SQL ni observación faltante en un estado vacío', async () => {

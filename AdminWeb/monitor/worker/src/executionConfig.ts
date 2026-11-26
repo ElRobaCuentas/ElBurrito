@@ -12,7 +12,6 @@ export interface ExecutionEnv extends AdminAuthorizationEnv {
   RTDB_MODE?: string;
   RTDB_ORIGIN?: string;
   RTDB_NAMESPACE?: string;
-  BUS_ID?: string;
   PUBLICATION_STALE_AFTER_MS?: string;
   RECOVERY_CONFIRMATIONS_REQUIRED?: string;
   MAX_FUTURE_SKEW_MS?: string;
@@ -49,7 +48,7 @@ export function validateRemoteConfiguration(env: ExecutionEnv): void {
       env.MAX_FUTURE_SKEW_MS !== '5000' || !/^\d+$/.test(env.READ_TIMEOUT_MS ?? '') ||
       Number(env.READ_TIMEOUT_MS) < 1 || Number(env.READ_TIMEOUT_MS) > 30_000) throw new Error();
     validateTarget({ mode: 'operative-public', origin: env.RTDB_ORIGIN ?? '',
-      namespace: env.RTDB_NAMESPACE ?? '', busId: env.BUS_ID ?? '' });
+      namespace: env.RTDB_NAMESPACE ?? '' });
     if (authorizationTarget(env).local) throw new Error();
     centralOrigin(env);
   } catch { throw new ExecutionError('invalid-execution-configuration'); }

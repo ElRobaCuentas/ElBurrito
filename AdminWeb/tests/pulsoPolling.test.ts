@@ -63,11 +63,17 @@ window.polling = {
     const evaluatedAt = fresh ? Date.now() : base;
     const ageMs = Date.now() - evaluatedAt;
     requests[index].resolve(Response.json({
-      status: 'observed', busId: 'POLLING-TEST',
-      observedState: { classification: 'active-publishing', monitoringActive: true, declaredActive: true,
-        publicationTimestamp: evaluatedAt, observedTripStartedAt: base - 2700000, ...scenario.state },
-      lastCheck: { evaluatedAt, ageMs, staleAfterMs: 180000, freshness: ageMs > 180000 ? 'old' : 'recent', sourceStatus: 'ok', ...scenario.check },
+      service: { status: scenario.check?.sourceStatus === 'unavailable' ? 'unavailable' : 'ok',
+        evaluatedAt, ageMs, staleAfterMs: 180000,
+        activeBuses: scenario.state?.declaredActive === false || scenario.state?.declaredActive === null ? [] : ['POLLING-TEST'], invalidBuses: [], ...scenario.service },
+      buses: [{ busId: 'POLLING-TEST',
+        observedState: { classification: 'active-publishing', monitoringActive: true, declaredActive: true,
+          publicationTimestamp: evaluatedAt, observedTripStartedAt: base - 2700000, ...scenario.state },
+        lastCheck: { evaluatedAt, ageMs, staleAfterMs: 180000, freshness: ageMs > 180000 ? 'old' : 'recent', sourceStatus: 'ok', ...scenario.check },
+        activeIncidents: scenario.busIncidents ?? [], recentIncidents: [],
+      }],
       activeIncidents: [], recentIncidents: [],
+      ...scenario.data,
     }, { status }));
   },
 };
@@ -219,13 +225,14 @@ describe('PULSO: refresco en navegador con reloj controlado y StrictMode', () =>
     let previousRequests = await count();
     await browser.evaluate('window.polling.mount()');
     const scenarios = [
-      { name: 'inactive', state: { classification: 'inactive-unconfirmed', monitoringActive: false, declaredActive: false, observedTripStartedAt: null }, title: 'Bus fuera de recorrido' },
+      { name: 'inactive', state: { classification: 'inactive-unconfirmed', monitoringActive: false, declaredActive: false, observedTripStartedAt: null }, busIncidents: [{ id: 'pending', kind: 'tracking-interrupted', openedAt: 1000, updatedAt: 1000, closedAt: null, closeReason: null, durationMs: null }], title: 'Bus fuera de recorrido' },
       { name: 'active', state: { classification: 'active-publishing' }, title: 'Seguimiento funcionando' },
       { name: 'interrupted', state: { classification: 'active-publication-stale' }, title: 'Seguimiento interrumpido' },
       { name: 'recovering', state: { classification: 'recovering-pending' }, title: 'Seguimiento en recuperación' },
       { name: 'recovered', state: { classification: 'recovering-confirmed' }, title: 'Recuperación confirmada' },
       { name: 'unavailable', state: { classification: 'source-unavailable', declaredActive: null }, check: { sourceStatus: 'unavailable' }, title: 'Estado del recorrido sin confirmar' },
       { name: 'missing', state: { classification: 'insufficient-data', declaredActive: null, observedTripStartedAt: null }, check: { sourceStatus: 'missing' }, title: 'Información del recorrido incompleta' },
+      { name: 'invalid-snapshot', service: { status: 'invalid', activeBuses: [] }, title: 'Último estado: Seguimiento funcionando' },
     ];
     for (const [i, scenario] of scenarios.entries()) {
       if (i) await refresh();
@@ -233,7 +240,7 @@ describe('PULSO: refresco en navegador con reloj controlado y StrictMode', () =>
       await browser.evaluate(`window.polling.respond(window.polling.requests.length - 1, 200, true, ${JSON.stringify(scenario)})`);
       await browser.waitFor(includes(scenario.title));
       await browser.waitFor('!![...document.querySelectorAll("button")].find(b => b.textContent === "Actualizar" && !b.disabled)');
-      assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-screen h2")].map(h => h.textContent)'), ['Estado del recorrido', 'Estado de PULSO', 'Incidentes']);
+      assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-screen h2")].map(h => h.textContent)'), ['Estado de PULSO', 'Estado del recorrido · POLLING-TEST', 'Incidentes']);
       if (scenario.name === 'inactive') {
         assert.equal(await browser.evaluate(includes('No aplica')), false);
         assert.equal(await browser.evaluate(includes('Tiempo de recorrido')), false);
@@ -250,7 +257,12 @@ describe('PULSO: refresco en navegador con reloj controlado y StrictMode', () =>
       if (scenario.name === 'missing') {
         assert.ok(await browser.evaluate(includes('Inicio no determinado')));
         assert.equal(await browser.evaluate(includes('Tiempo de recorrido')), false);
-        assert.ok(await browser.evaluate(includes('Revisión sin datos del bus')));
+        assert.ok(await browser.evaluate(includes('Revisión reciente')));
+      }
+      if (scenario.name === 'invalid-snapshot') {
+        assert.ok(await browser.evaluate(includes('Recorridos activos en la última revisión')));
+        assert.ok(await browser.evaluate(includes('Sin confirmar')));
+        assert.ok(await browser.evaluate(includes('hasta la última comprobación guardada')));
       }
       for (const width of [1280, 360]) {
         await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -264,5 +276,44 @@ describe('PULSO: refresco en navegador con reloj controlado y StrictMode', () =>
     await browser.waitFor('window.polling.intervalCount() === 0');
     assert.deepEqual(exceptions, []);
     t.diagnostic(`Capturas del rediseño: ${evidence}`);
+  });
+  it('muestra solo buses activos o pendientes, y conserva el historial de los ocultos', async () => {
+    const at = 1_800_000_000_000;
+    const open = { id: 'open', kind: 'tracking-interrupted', openedAt: at, updatedAt: at,
+      closedAt: null, closeReason: null, durationMs: null };
+    const closed = { ...open, id: 'closed', closedAt: at + 1000, updatedAt: at + 1000,
+      closeReason: 'tracking-inactive', durationMs: 1000 };
+    const state = { classification: 'inactive-unconfirmed', monitoringActive: false, declaredActive: false,
+      publicationTimestamp: at, observedTripStartedAt: null };
+    const lastCheck = { evaluatedAt: at + 1000, ageMs: 0, staleAfterMs: 180000, freshness: 'recent', sourceStatus: 'ok' };
+    const bus = (busId: string, overrides = {}) => ({ busId, observedState: state, lastCheck,
+      activeIncidents: [], recentIncidents: [], ...overrides });
+    const service = { status: 'ok', evaluatedAt: at + 1000, ageMs: 0, staleAfterMs: 180000,
+      activeBuses: ['ACTIVO', 'OTRO'], invalidBuses: [] };
+    const data = { service, buses: [bus('ACTIVO'), bus('OTRO'),
+      bus('VIGILADO', { observedState: { ...state, monitoringActive: true } }),
+      bus('PENDIENTE', { activeIncidents: [open] }), bus('ANTIGUO', { recentIncidents: [closed] })],
+      activeIncidents: [{ ...open, busId: 'PENDIENTE' }], recentIncidents: [{ ...closed, busId: 'ANTIGUO' }] };
+    let next = await count();
+    await browser.evaluate('window.polling.mount()');
+    await browser.waitFor(`window.polling.requests.length === ${next + 1}`);
+    await browser.evaluate(`window.polling.respond(${next++}, 200, true, ${JSON.stringify({ data })})`);
+    await browser.waitFor(includes('Anomalía: más de un bus marcado como activo'));
+    const headings = await browser.evaluate('[...document.querySelectorAll(".pulso-summary h2")].map(h => h.textContent)');
+    assert.deepEqual(headings, ['Estado de PULSO', 'Estado del recorrido · ACTIVO', 'Estado del recorrido · OTRO',
+      'Estado del recorrido · VIGILADO', 'Estado del recorrido · PENDIENTE']);
+    assert.ok(await browser.evaluate(includes('Bus ANTIGUO')));
+    assert.equal(await browser.evaluate(includes('Hay 2 recorridos activos')), false);
+
+    await browser.waitFor('!![...document.querySelectorAll("button")].find(b => b.textContent === "Actualizar" && !b.disabled)');
+    await refresh();
+    await browser.waitFor(`window.polling.requests.length === ${next + 1}`);
+    const idle = { ...data, service: { ...service, activeBuses: [] }, buses: [data.buses[4]], activeIncidents: [] };
+    await browser.evaluate(`window.polling.respond(${next}, 200, true, ${JSON.stringify({ data: idle })})`);
+    await browser.waitFor(includes('Sin recorridos activos'));
+    assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-summary h2")].map(h => h.textContent)'), ['Estado de PULSO']);
+    assert.ok(await browser.evaluate(includes('Bus ANTIGUO')));
+    await browser.evaluate('window.polling.leave()');
+    await browser.waitFor('window.polling.intervalCount() === 0');
   });
 });

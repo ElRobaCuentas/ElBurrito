@@ -27,7 +27,7 @@ async function open() {
 function env(overrides: Partial<Env> = {}): Env {
   return {
     PULSO_LOCAL_ONLY: 'true', PULSO_MEMORY: 'd1-local', PULSO_DB: db,
-    RTDB_ORIGIN: 'http://127.0.0.1:9000', RTDB_NAMESPACE: 'demo-pulso-memory', BUS_ID: 'MEMORY-TEST',
+    RTDB_ORIGIN: 'http://127.0.0.1:9000', RTDB_NAMESPACE: 'demo-pulso-memory',
     PUBLICATION_STALE_AFTER_MS: '180000', RECOVERY_CONFIRMATIONS_REQUIRED: '2',
     MAX_FUTURE_SKEW_MS: '5000', READ_TIMEOUT_MS: '1000', ...overrides,
   };
@@ -36,17 +36,24 @@ function payload(at: number) {
   return { isActive: true, timestamp: at - 10_000, latitude: -12.05123, longitude: -77.08123, heading: 0, speed: 0 };
 }
 const auth = { getIdToken: async () => 'PRIVATE_TEST_TOKEN' };
-function check(at = NOW, data: unknown = payload(at), overrides: Partial<Env> = {}) {
-  return readAndEvaluate(env(overrides), { auth, now: () => at, fetchImpl: async () => new Response(JSON.stringify(data)) });
+type Snapshot = Awaited<ReturnType<typeof readAndEvaluate>>;
+const single = (result: Snapshot) => result.buses[0]!;
+const trackingRoot = (data: unknown) => ({ 'MEMORY-TEST': data });
+async function check(at = NOW, data: unknown = payload(at), overrides: Partial<Env> = {}, busId = 'MEMORY-TEST') {
+  const result = await readAndEvaluate(env(overrides), { auth, now: () => at,
+    fetchImpl: async () => new Response(JSON.stringify({ [busId]: data })) });
+  return result.buses.find(bus => bus.busId === busId)!;
 }
 function unavailable(at: number, overrides: Partial<Env> = {}) {
   return readAndEvaluate(env(overrides), { auth, now: () => at, fetchImpl: async () => { throw new Error('PRIVATE NETWORK ERROR'); } });
 }
-async function rows(table: 'tracking_state' | 'tracking_observations' | 'tracking_incidents') {
-  const order = table === 'tracking_incidents' ? 'opened_at, incident_id' : 'source_key, bus_id, revision';
+async function rows(table: 'tracking_state' | 'tracking_observations' | 'tracking_incidents' | 'service_checks') {
+  const order = table === 'tracking_incidents' ? 'opened_at, incident_id'
+    : table === 'service_checks' ? 'source_key' : 'source_key, bus_id, revision';
   return (await db.prepare(`SELECT * FROM ${table} ORDER BY ${order}`).all()).results;
 }
-async function snapshot() { return JSON.stringify([await rows('tracking_state'), await rows('tracking_observations'), await rows('tracking_incidents')]); }
+async function snapshot() { return JSON.stringify([await rows('tracking_state'), await rows('tracking_observations'),
+  await rows('tracking_incidents'), await rows('service_checks')]); }
 const memoryFailure = (code: string) => (error: unknown) => error instanceof MemoryError && error.code === code && error.message === code;
 
 before(async () => {
@@ -54,13 +61,14 @@ before(async () => {
   await mkdir(parent, { recursive: true });
   scratch = await mkdtemp(path.join(parent, 'pulso-d1-test-'));
   await open();
-  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql']) {
+  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql']) {
     const migration = await readFile(new NodeURL(`../migrations/${name}`, import.meta.url), 'utf8');
     await db.batch(migration.split(';').map(sql => sql.trim()).filter(Boolean).map(sql => db.prepare(sql)));
   }
 });
 beforeEach(async () => {
-  await db.batch([db.prepare('DELETE FROM tracking_incidents'), db.prepare('DELETE FROM tracking_observations'), db.prepare('DELETE FROM tracking_state')]);
+  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks']
+    .map(table => db.prepare(`DELETE FROM ${table}`)));
 });
 after(async () => {
   await proxy?.dispose();
@@ -122,11 +130,12 @@ describe('memoria real D1 local, con RTDB simulada', () => {
     const result = await readAndEvaluate(env(), {
       auth, now: () => NOW + 120_000, fetchImpl: async () => { throw new Error('PRIVATE NETWORK URL'); },
     });
-    assert.equal(result.continuity, 'persisted');
-    assert.equal(result.source.error, 'network-error');
-    assert.equal(result.evaluation.classification, 'source-unavailable');
-    assert.equal(result.evaluation.recoveryState, 'pending');
-    assert.equal(result.evaluation.recoveryValidObservations, 1);
+    const bus = single(result);
+    assert.equal(bus.continuity, 'persisted');
+    assert.equal(bus.source.error, 'network-error');
+    assert.equal(bus.evaluation.classification, 'source-unavailable');
+    assert.equal(bus.evaluation.recoveryState, 'pending');
+    assert.equal(bus.evaluation.recoveryValidObservations, 1);
     assert.ok(!(await snapshot()).includes('PRIVATE'));
     assert.equal((await check(NOW + 180_000)).evaluation.classification, 'recovering-confirmed');
   });
@@ -172,7 +181,7 @@ describe('memoria real D1 local, con RTDB simulada', () => {
 
   it('aísla memoria por fuente y bus', async () => {
     await check(NOW, { ...payload(NOW), timestamp: NOW - 240_000 });
-    const otherBus = await check(NOW + 60_000, payload(NOW + 60_000), { BUS_ID: 'OTHER-TEST' });
+    const otherBus = await check(NOW + 60_000, payload(NOW + 60_000), {}, 'OTHER-TEST');
     const otherSource = await check(NOW + 60_000, payload(NOW + 60_000), { RTDB_NAMESPACE: 'demo-other-memory' });
     assert.equal(otherBus.evaluation.classification, 'active-publishing');
     assert.equal(otherSource.memory?.revision, 1);
@@ -232,7 +241,7 @@ describe('memoria real D1 local, con RTDB simulada', () => {
       waiting++;
       if (waiting === 2) release();
       await barrier;
-      return new Response(JSON.stringify(payload(NOW)));
+      return new Response(JSON.stringify(trackingRoot(payload(NOW))));
     };
     const results = await Promise.allSettled([
       readAndEvaluate(env(), { auth, fetchImpl, now: () => NOW }),
@@ -252,7 +261,7 @@ describe('memoria real D1 local, con RTDB simulada', () => {
     const ready = new Promise<void>(resolve => { started = resolve; });
     const delay = new Promise<void>(resolve => { release = resolve; });
     const slow = readAndEvaluate(env(), { auth, now: () => NOW + 120_000, fetchImpl: async () => {
-      started(); await delay; return new Response(JSON.stringify(payload(NOW)));
+      started(); await delay; return new Response(JSON.stringify(trackingRoot(payload(NOW))));
     } });
     await ready;
     await check(NOW + 60_000);
@@ -269,7 +278,7 @@ describe('memoria real D1 local, con RTDB simulada', () => {
     const ready = new Promise<void>(resolve => { started = resolve; });
     const delay = new Promise<void>(resolve => { release = resolve; });
     const slow = readAndEvaluate(env(), { auth, now: () => NOW + 120_000, fetchImpl: async () => {
-      started(); await delay; return new Response(JSON.stringify(payload(NOW + 120_000)));
+      started(); await delay; return new Response(JSON.stringify(trackingRoot(payload(NOW + 120_000))));
     } });
     await ready;
     await db.batch([db.prepare('DELETE FROM tracking_incidents'), db.prepare('DELETE FROM tracking_observations'), db.prepare('DELETE FROM tracking_state')]);
@@ -332,7 +341,7 @@ describe('memoria real D1 local, con RTDB simulada', () => {
     const wait = new Promise<void>(resolve => { release = resolve; });
     const slow = readAndEvaluate(env(), {
       auth, now: () => NOW + 60_000, fetchImpl: async () => {
-        started(); await wait; return new Response(JSON.stringify(payload(NOW + 60_000)));
+        started(); await wait; return new Response(JSON.stringify(trackingRoot(payload(NOW + 60_000))));
       },
     });
     await ready;
@@ -351,7 +360,7 @@ describe('memoria real D1 local, con RTDB simulada', () => {
     await check(NOW + 3, { isActive: false });
     await unavailable(NOW + 4);
     assert.equal((await rows('tracking_incidents')).length, 0);
-    assert.equal((await rows('tracking_state'))[0].monitoring_active, 0);
+    assert.equal((await rows('tracking_state')).length, 0);
   });
 
   it('publicaciones sanas y coordenadas repetidas no abren incidentes', async () => {
@@ -492,7 +501,8 @@ describe('memoria real D1 local, con RTDB simulada', () => {
     }
     const incidents = await rows('tracking_incidents');
     assert.equal(incidents.length, 1);
-    assert.equal(incidents[0].check_count, 2);
+    assert.equal(incidents[0].check_count, 1);
+    assert.equal((await rows('service_checks'))[0].source_status, 'invalid');
     assert.ok(!JSON.stringify(incidents).includes('PRIVATE'));
   });
 
@@ -513,14 +523,16 @@ describe('memoria real D1 local, con RTDB simulada', () => {
   });
 
   it('aísla incidentes y vigilancia por bus y fuente', async () => {
-    await check();
-    await unavailable(NOW + 1, { BUS_ID: 'OTHER-TEST' });
+    await check(NOW, payload(NOW - 240_000));
+    await check(NOW + 1, payload(NOW + 1), {}, 'OTHER-TEST');
     await unavailable(NOW + 1, { RTDB_NAMESPACE: 'demo-other-memory' });
-    assert.equal((await rows('tracking_incidents')).length, 0);
-    await unavailable(NOW + 2);
-    await check(NOW + 2, { isActive: false }, { BUS_ID: 'OTHER-TEST' });
     assert.equal((await rows('tracking_incidents')).length, 1);
-    assert.equal((await rows('tracking_incidents'))[0].closed_at, null);
+    await unavailable(NOW + 2);
+    assert.equal((await rows('tracking_incidents')).length, 3);
+    await check(NOW + 2, { isActive: false }, {}, 'OTHER-TEST');
+    const open = (await rows('tracking_incidents')).filter(incident => incident.closed_at === null);
+    assert.equal(open.length, 1);
+    assert.equal(open[0].bus_id, 'MEMORY-TEST');
   });
 
   it('dos comprobaciones concurrentes no duplican ni actualizan dos veces el incidente', async () => {
@@ -531,7 +543,7 @@ describe('memoria real D1 local, con RTDB simulada', () => {
     const fetchImpl = async () => {
       if (++waiting === 2) release();
       await barrier;
-      return new Response(JSON.stringify(payload(NOW - 240_000)));
+      return new Response(JSON.stringify(trackingRoot(payload(NOW - 240_000))));
     };
     const results = await Promise.allSettled([1, 2].map(() =>
       readAndEvaluate(env(), { auth, now: () => NOW + 60_000, fetchImpl })));
@@ -549,7 +561,7 @@ describe('memoria real D1 local, con RTDB simulada', () => {
     const fetchImpl = async () => {
       if (++waiting === 2) release();
       await barrier;
-      return new Response(JSON.stringify(payload(NOW - 240_000)));
+      return new Response(JSON.stringify(trackingRoot(payload(NOW - 240_000))));
     };
     const results = await Promise.allSettled([1, 2].map(() =>
       readAndEvaluate(env(), { auth, now: () => NOW, fetchImpl })));

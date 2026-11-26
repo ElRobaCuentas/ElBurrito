@@ -15,25 +15,40 @@ export interface Incident {
   closeReason: CloseReason | null;
   durationMs: number | null;
 }
-export interface PulsoData {
-  status: 'no-data' | 'observed';
+export interface ObservedState {
+  classification: Classification;
+  monitoringActive: boolean;
+  declaredActive: boolean | null;
+  publicationTimestamp: number | null;
+  observedTripStartedAt?: number | null;
+}
+export interface LastCheck {
+  evaluatedAt: number;
+  sourceStatus: 'ok' | 'missing' | 'unavailable';
+  ageMs: number;
+  freshness: 'recent' | 'old';
+  staleAfterMs: number;
+}
+export interface ServiceState {
+  status: 'ok' | 'unavailable' | 'invalid';
+  evaluatedAt: number;
+  ageMs: number;
+  staleAfterMs: number;
+  activeBuses: string[];
+  invalidBuses: string[];
+}
+export interface BusData {
   busId: string;
-  observedState: null | {
-    classification: Classification;
-    monitoringActive: boolean;
-    declaredActive: boolean | null;
-    publicationTimestamp: number | null;
-    observedTripStartedAt?: number | null;
-  };
-  lastCheck: null | {
-    evaluatedAt: number;
-    sourceStatus: 'ok' | 'missing' | 'unavailable';
-    ageMs: number;
-    freshness: 'recent' | 'old';
-    staleAfterMs: number;
-  };
+  observedState: ObservedState | null;
+  lastCheck: LastCheck | null;
   activeIncidents: Incident[];
   recentIncidents: Incident[];
+}
+export interface PulsoData {
+  service: ServiceState | null;
+  buses: BusData[];
+  activeIncidents: (Incident & { busId: string })[];
+  recentIncidents: (Incident & { busId: string })[];
 }
 export class PulsoQueryError extends Error {
   readonly denied: boolean;
@@ -47,6 +62,7 @@ export class PulsoQueryError extends Error {
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const time = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) > 0;
 const duration = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) >= 0;
+const busId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v);
 function validIncident(v: unknown): v is Incident {
   return record(v) && typeof v.id === 'string' && v.id.length > 0 &&
     ['tracking-interrupted', 'source-unavailable'].includes(String(v.kind)) &&
@@ -55,32 +71,58 @@ function validIncident(v: unknown): v is Incident {
       time(v.closedAt) && v.closedAt >= v.openedAt && v.durationMs === v.closedAt - v.openedAt &&
       ['publications-recovered', 'tracking-inactive', 'source-accessible'].includes(String(v.closeReason)));
 }
+function validIncidentWithBus(v: unknown): v is Incident & { busId: string } {
+  return validIncident(v) && busId((v as unknown as Record<string, unknown>).busId);
+}
+function validBusList(v: unknown): v is string[] {
+  return Array.isArray(v) && v.length <= 500 && v.every(busId) && new Set(v).size === v.length;
+}
+function validService(v: unknown): v is ServiceState {
+  return record(v) && ['ok', 'unavailable', 'invalid'].includes(String(v.status)) &&
+    time(v.evaluatedAt) && duration(v.ageMs) && time(v.staleAfterMs) &&
+    validBusList(v.activeBuses) && validBusList(v.invalidBuses);
+}
+function validCheck(v: unknown): v is LastCheck {
+  return record(v) && time(v.evaluatedAt) && duration(v.ageMs) && time(v.staleAfterMs) &&
+    ['recent', 'old'].includes(String(v.freshness)) &&
+    ['ok', 'missing', 'unavailable'].includes(String(v.sourceStatus));
+}
+function validState(v: unknown, check: LastCheck): v is ObservedState {
+  return record(v) && classifications.includes(v.classification as Classification) &&
+    typeof v.monitoringActive === 'boolean' &&
+    (v.declaredActive === null || typeof v.declaredActive === 'boolean') &&
+    (v.publicationTimestamp === null || time(v.publicationTimestamp)) &&
+    // Campo aditivo: la API anterior no lo entrega durante la transición.
+    (v.observedTripStartedAt === undefined || v.observedTripStartedAt === null ||
+      (time(v.observedTripStartedAt) && v.observedTripStartedAt <= check.evaluatedAt && v.monitoringActive));
+}
+function validBus(v: unknown): v is BusData {
+  if (!record(v) || !busId(v.busId) ||
+    !Array.isArray(v.activeIncidents) || !v.activeIncidents.every(validIncident) ||
+    v.activeIncidents.some(item => item.closedAt !== null) ||
+    !Array.isArray(v.recentIncidents) || v.recentIncidents.length > 20 ||
+    !v.recentIncidents.every(validIncident)) return false;
+  if (v.observedState === null || v.lastCheck === null) {
+    return v.observedState === null && v.lastCheck === null;
+  }
+  return validCheck(v.lastCheck) && validState(v.observedState, v.lastCheck);
+}
 
 // Una respuesta HTML del proxy o un contrato incompleto nunca significan D1 vacía.
 export function parsePulsoData(value: unknown): PulsoData {
-  if (!record(value) || typeof value.busId !== 'string' || !value.busId ||
-    !Array.isArray(value.activeIncidents) || !value.activeIncidents.every(validIncident) ||
-    value.activeIncidents.some(v => v.closedAt !== null) ||
+  if (!record(value) || !(value.service === null || validService(value.service)) ||
+    !Array.isArray(value.buses) || !value.buses.every(validBus) ||
+    !Array.isArray(value.activeIncidents) || !value.activeIncidents.every(validIncidentWithBus) ||
+    value.activeIncidents.some(item => item.closedAt !== null) ||
     !Array.isArray(value.recentIncidents) || value.recentIncidents.length > 20 ||
-    !value.recentIncidents.every(validIncident)) throw new PulsoQueryError();
-  if (value.status === 'no-data') {
-    if (value.observedState !== null || value.lastCheck !== null || value.activeIncidents.length ||
-      value.recentIncidents.length) throw new PulsoQueryError();
-  } else {
-    const state = value.observedState;
-    const check = value.lastCheck;
-    if (value.status !== 'observed' || !record(state) || !record(check) ||
-      !classifications.includes(state.classification as Classification) || typeof state.monitoringActive !== 'boolean' ||
-      !(state.declaredActive === null || typeof state.declaredActive === 'boolean') ||
-      !(state.publicationTimestamp === null || time(state.publicationTimestamp)) ||
-      !time(check.evaluatedAt) || !duration(check.ageMs) || !time(check.staleAfterMs) ||
-      !['recent', 'old'].includes(String(check.freshness)) ||
-      !['ok', 'missing', 'unavailable'].includes(String(check.sourceStatus))) throw new PulsoQueryError();
-    // Campo aditivo: la API anterior no lo entrega durante la transición.
-    if (!(state.observedTripStartedAt === undefined || state.observedTripStartedAt === null ||
-      (time(state.observedTripStartedAt) && state.observedTripStartedAt <= check.evaluatedAt && state.monitoringActive))) {
-      throw new PulsoQueryError();
-    }
+    !value.recentIncidents.every(validIncidentWithBus)) throw new PulsoQueryError();
+  const buses = value.buses as BusData[];
+  const busIds = new Set(buses.map(bus => bus.busId));
+  if (busIds.size !== buses.length) throw new PulsoQueryError();
+  const service = value.service as ServiceState | null;
+  if (service && [...service.activeBuses, ...service.invalidBuses].some(id => !busIds.has(id))) throw new PulsoQueryError();
+  if ([...value.activeIncidents, ...value.recentIncidents].some(item => !busIds.has((item as { busId: string }).busId))) {
+    throw new PulsoQueryError();
   }
   return value as unknown as PulsoData;
 }

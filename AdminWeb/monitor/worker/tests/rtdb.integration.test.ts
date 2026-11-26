@@ -25,11 +25,11 @@ it('FirebaseLab: token de Auth y lectura RTDB denegada por las reglas actuales',
   assert.equal(await authenticated.json(), null, 'The temporary identity must have no seeded data');
   const result = await readAndEvaluate({
     PULSO_LOCAL_ONLY: 'true', RTDB_ORIGIN: 'http://127.0.0.1:9000',
-    RTDB_NAMESPACE: 'demo-el-burrito-i03i04', BUS_ID: 'PULSO-TEST',
+    RTDB_NAMESPACE: 'demo-el-burrito-i03i04',
     PUBLICATION_STALE_AFTER_MS: '180000', RECOVERY_CONFIRMATIONS_REQUIRED: '2',
     MAX_FUTURE_SKEW_MS: '5000', READ_TIMEOUT_MS: '5000',
   }, { auth: { getIdToken: async () => credentials.idToken! } });
-  assert.equal(result.source.error, 'access-denied');
-  assert.equal(result.evaluation.classification, 'source-unavailable');
+  assert.equal(result.service.status, 'unavailable');
+  assert.deepEqual(result.buses, []);
   assert.ok(!JSON.stringify(result).includes(credentials.idToken));
 });
