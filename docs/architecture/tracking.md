@@ -4,33 +4,9 @@
 
 ## 8. Ciclo de Vida del Tracking
 
-### 8.1 Carga inicial de la asignación
+### 8.1 Acceso y bus operativo
 
-`SendCoordinates` monta `loadAssignment()` al entrar con sesión. El ciclo hace
-**dos intentos totales** de consulta (`ASSIGNMENT_RETRIES=2`), no dos reintentos
-adicionales. Cada intento tiene un timeout de 10 s que cubre la lectura
-opcional del nombre del conductor y la consulta de asignación. Entre el primero
-y el segundo hay una pausa de 1.5 s.
-
-La consulta usa `queryDailyAssignment()`: `orderByChild('choferId')` con
-`equalTo(dni)` y resuelve la fecha en `America/Lima` al recibir la respuesta, no
-al montar. Descarta registros cancelados, duplicados, de otro conductor o con
-datos inválidos. El nombre del conductor es opcional: su fallo no invalida el
-intento.
-
-Estados visibles:
-
-| Condición | Acción disponible |
-|-----------|-------------------|
-| Cargando asignación, sin controles de tracking | Spinner |
-| Dos intentos agotados, sin controles | REINTENTAR y CERRAR SESIÓN |
-| Asignación válida, detenido | INICIAR RECORRIDO y CERRAR SESIÓN |
-| Sin bus asignado, detenido | INICIAR RECORRIDO y CERRAR SESIÓN (la revalidación al iniciar vuelve a bloquear si no hay asignación) |
-| Iniciando, enviando, deteniendo o parada fallida | DETENER RECORRIDO; no se muestra CERRAR SESIÓN |
-
-INICIAR no está disponible durante la carga inicial ni en la tarjeta de error.
-La validación de asignación no ocurre solo al montar: se repite al presionar
-INICIAR.
+El [acceso técnico y el PIN](flows.md#57-autenticación-y-publicación-de-piloto) habilitan la pantalla de operación. Sin placa verificada muestra «Por verificar». Un teléfono desbloqueado y sin recorrido ofrece INICIAR RECORRIDO y BLOQUEAR APP. Mientras inicia, envía, recupera el servicio, detiene o tiene una parada fallida, conserva DETENER RECORRIDO aunque el acceso técnico se invalide. La placa se vuelve a comprobar al iniciar.
 
 ### 8.2 Secuencia de INICIAR
 
@@ -41,17 +17,8 @@ INICIAR.
 3. Se solicitan permisos en este orden exacto: `POST_NOTIFICATIONS` (API 33+),
    `ACCESS_FINE_LOCATION` y `ACCESS_BACKGROUND_LOCATION`. Cada denegación
    devuelve temprano.
-4. Se revalida la asignación diaria con timeout de 10 s.
-5. Si la respuesta conocida es inválida, ausente, cancelada, contradictoria o de
-   otro conductor, se revoca el respaldo y se bloquea el inicio.
-6. Si la consulta falla, solo se permite continuar cuando `.info/connected`
-   reporta `false` y existe un respaldo en memoria del mismo conductor y día.
-   Un timeout aislado no habilita el respaldo.
-7. Se vuelve a comprobar que la fecha siga siendo la de Lima. Si cambió el día,
-   se revoca el respaldo y se pide presionar INICIAR de nuevo.
-8. Se fija `trackingIntent.run = { driverDni, busId }` y se inicia el
-   `BackgroundJob` con las opciones de §9.1. La generación se revalida después
-   de cada espera.
+4. Se revalida la sesión técnica y se resuelve `/busOperativo`. Una denegación o placa inválida bloquea el inicio; una caída de red solo admite el respaldo de §8.6.
+5. Se comprueban nuevamente la sesión y la generación; se fija `trackingIntent.run = { uid, busId }` y se inicia el `BackgroundJob` con las opciones de §9.1.
 
 La revalidación ocurre **después** de los permisos y **antes** de arrancar el
 servicio. No se reordena esa secuencia.
@@ -107,36 +74,15 @@ nativa con las demás transiciones.
 un crash nativo o una pérdida de ejecución pueden dejar `isActive:true`; el
 watchdog dentro del proceso no cubre ese caso. No hay `onDisconnect`.
 
-### 8.5 Cerrar sesión y relevos
+### 8.5 Relevos y sustitución del vehículo
 
-CERRAR SESIÓN ejecuta `auth().signOut()` y vuelve a `LoginDriverScreen`. No
-detiene el servicio ni escribe `isActive:false`; es una acción distinta de
-DETENER. Su visibilidad en la UI no es simultánea con el recorrido activo.
+El teléfono compartido mantiene la sesión técnica durante los relevos. Tocar un nombre del directorio mensual solo cambia una selección visual local y opcional: no escribe identidad, no detiene el GPS y no inicia otro recorrido. BLOQUEAR APP vuelve al PIN sin cerrar sesión cuando el motor está libre.
 
-El piloto usa un teléfono compartido: la sesión se mantiene durante los
-relevos y el conductor no necesariamente cierra sesión al terminar su turno. La
-cuenta autenticada identifica la sesión del teléfono, no necesariamente a la
-persona física que lleva el bus en ese momento. Esta es una condición operativa
-del MVP y una limitación de identidad, no una función de cambio automático de
-conductor.
+Para continuar el servicio en otro vehículo, detener el recorrido local, seleccionar la nueva placa en CENTRAL y volver a iniciar en PILOTO con conexión para comprobarla. Cambiar `/busOperativo` no requiere transferir la autorización ni confirmar una parada en CENTRAL; tampoco mueve el foreground service ni cambia el destino de DETENER de una ejecución en curso. La aceptación local de DETENER no confirma por sí sola `isActive:false` remoto; si la escritura anterior no llega, PULSO puede observar ambas placas marcadas como activas.
 
 ### 8.6 Identidad I08 y respaldo offline
 
-Al validar INICIAR, `trackingIntent.run` fija `{driverDni, busId}`. Esa
-identidad la usan GPS y la parada aunque la pantalla se remonte o la asignación
-cambie después. Los `turnos` históricos, cuando existen, son informativos: no
-habilitan ni bloquean el tracking (ADR-028, ADR-031).
-
-El respaldo de asignación vive en un `useRef` de la pantalla, no en el objeto
-compartido de intención. Solo sirve para el mismo conductor y la misma fecha.
-No persiste entre procesos, se revoca ante una respuesta conocida como inválida
-y no permite adivinar altas, cancelaciones ni cambios administrativos ocurridos
-durante la desconexión. Un timeout aislado no equivale a offline.
-
-`.info/connected` debe consultarse sin barra inicial (`ref('.info/connected')`)
-porque el SDK instalado lanza excepción con `/`. Que reporte `false` habilita el
-respaldo, pero no prueba entrega ni confirmación de escrituras remotas. Ver
-`../diagnostics/resolved-bugs/driverapp.md` (CASO 021).
+GPS y DETENER usan la placa fijada al iniciar, incluso si la pantalla se remonta. `createPilotTripAccess` conserva en memoria la última placa verificada para el mismo UID técnico y día de Lima. Solo permite iniciar con ese respaldo si ya se observó conexión y `.info/connected` confirma desconexión; el `false` inicial del SDK o un timeout aislado no bastan. Una denegación o placa inválida descarta el respaldo. No persiste entre procesos ni conoce cambios administrativos durante la desconexión.
 
 ### 8.7 I07: idempotencia, restauración y HeadlessJS
 
@@ -179,8 +125,7 @@ solicitadas; separa su confirmación del cierre local.
 
 La etiqueta «Servicio de ubicación activo» describe el servicio Android local en
 ejecución. No afirma que la última posición se haya publicado en RTDB ni
-distingue conectado/desconectado. La UI no agrega listeners de conectividad en
-esta fase (ADR-028).
+distingue conectado/desconectado. `DriverApp` escucha `.info/connected` para el respaldo técnico de inicio, no para certificar publicación.
 
 ## 9. Consideraciones de Implementación y Límites
 
@@ -228,24 +173,7 @@ se utiliza; geofencing sigue pendiente.
 
 ### 9.4 Índices de RTDB
 
-La consulta I08 usa `orderByChild('choferId')` sobre `/asignaciones`. El índice
-`.indexOn` debe existir en la configuración desplegada para evitar advertencias
-y escaneos costosos:
-
-```json
-{
-  "asignaciones": {
-    ".indexOn": "choferId"
-  }
-}
-```
-
-El índice es una optimización de rendimiento, no un mecanismo de autorización.
-Las bibliotecas cliente pueden ejecutar consultas ad hoc sin él; la ausencia de
-índice no convierte por sí sola la consulta en una denegación de permisos. La
-autorización se define en las reglas de seguridad, que tampoco actúan como
-filtros de resultados. La consulta debe cumplir las reglas y, por separado,
-conviene que tenga el índice para operar eficientemente.
+PILOTO ya no consulta asignaciones diarias y R11 retira su índice por `choferId`. Los accesos vigentes se detallan en el [esquema Firebase](firebase-schema.md#8-índices-requeridos).
 
 ### 9.5 Compatibilidad iOS
 

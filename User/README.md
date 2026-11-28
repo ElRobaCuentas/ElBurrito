@@ -117,7 +117,7 @@ documentación técnica enlazada al final.
 Esta carpeta contiene **El Burrito**, identificado como `BurritoUserApp`
 en la configuración de la app. Recibe las ubicaciones de **PILOTO**:
 no captura el GPS del bus ni inicia o detiene sus recorridos. La gestión
-de conductores, buses y asignaciones corresponde a **CENTRAL**.
+de perfiles de conductores, buses y programación mensual corresponde a **CENTRAL**. El Burrito 1.2.0 (3) mantiene su listener público de `/ubicacion_buses` sin matrícula fija; el cambio de cuenta técnica, calendario o bus operativo no cambia ese contrato ni requiere modificar la app.
 
 ```text
 src/

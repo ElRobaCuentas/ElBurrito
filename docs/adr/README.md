@@ -57,16 +57,16 @@ funcionalidad planificada en implementada.
 | ADR-020 | Estrategia C de movimiento | Experimental |
 | ADR-021 | Splash nativo único | Vigente |
 | ADR-022 | Retiro de «Seguir Bus» | Vigente |
-| ADR-023 | Autorización GPS por UID→DNI | Vigente, alcance limitado |
-| ADR-024 | Auditoría de asignaciones y «desactivar» | Vigente, con evolución |
-| ADR-025 | Migración a CENTRAL y dominios por rol | Vigente |
-| ADR-026 | Separación detener recorrido/logout | Vigente, con evolución I07 |
-| ADR-027 | Turnos informativos y un bus por conductor/fecha | Sustituida parcialmente por ADR-031 (horarios) |
-| ADR-028 | Validación diaria y respaldo offline | Vigente, con precisión |
+| ADR-023 | Autorización GPS por UID→DNI | Histórica; sustituida por autorización técnica R11 |
+| ADR-024 | Auditoría de asignaciones y «desactivar» | Auditoría diaria histórica; conservar perfiles al desactivar sigue vigente |
+| ADR-025 | Migración a CENTRAL y dominios por rol | Separación administrativa vigente; login individual de conductor retirado |
+| ADR-026 | Separación detener recorrido/logout | Separación vigente; el control habitual de PILOTO es bloqueo por PIN, no logout |
+| ADR-027 | Turnos informativos y un bus por conductor/fecha | Histórica; ADR-031 retiró horarios y R11 retiró asignaciones diarias |
+| ADR-028 | Validación diaria y respaldo offline | Asignación diaria histórica; respaldo evolucionó a placa verificada por UID técnico y día de Lima |
 | ADR-029 | Minimización de datos y Crashlytics | Vigente |
 | ADR-030 | Tolerancia a timestamps futuros | Vigente; integrada en `main`, validación física pendiente |
-| ADR-031 | Asignaciones sin horarios en CENTRAL | Vigente |
-| ADR-032 | Cuenta técnica de PILOTO, PIN local y directorio diario | Vigente; cliente pendiente |
+| ADR-031 | Asignaciones sin horarios en CENTRAL | Histórica; sustituida por la programación mensual |
+| ADR-032 | Cuenta técnica de PILOTO, PIN local y directorio diario | Cuenta y PIN vigentes; vínculo por placa y directorio diario sustituidos. Ver [evolución R11](adr-032.md). |
 
 ## 4. Decisiones
 

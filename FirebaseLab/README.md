@@ -2,26 +2,9 @@
 
 Laboratorio local de permisos del Ecosistema El Burrito. Forma parte del
 monorepo; CENTRAL puede conectarse explícitamente a sus emuladores en el modo
-local T04. El Burrito y PILOTO no están conectados a este laboratorio.
+local `t04-local`. PILOTO puede usar la variante Android de laboratorio con `-PpilotLab=true`; El Burrito no usa este perfil. Las builds operativas no se conectan a estos emuladores.
 
-**Las reglas son locales y no están publicadas.** `database.rules.json` es la
-política ficticia de control. `rules/i03-choferes.rules.json` conserva la
-candidata histórica de conductores. `rules/i03-choferes-asignaciones.rules.json`
-conserva la candidata acumulativa I03. `rules/i03-i04.rules.json` conserva la
-candidata acumulativa histórica I03 + I04: conductores, asignaciones y
-comentarios. `rules/i03-i04-t03-piloto.rules.json` es la candidata acumulativa
-vigente: I03 + I04 más la cuenta técnica de PILOTO, la publicación por placa y
-el directorio diario. Reproduce las reglas de referencia del usuario y modifica
-únicamente los nodos indicados. Ninguna es una verificación de lo desplegado en
-Firebase Console. Nunca ejecutar `deploy` ni copiarlas a producción sin
-autorización.
-
-La candidata T03 valida el contrato de reglas del modelo aprobado en ADR-032.
-No implementa el cliente de PILOTO: la autenticación técnica, el PIN, el consumo
-del directorio y la nueva interfaz siguen pendientes. CENTRAL sí implementa y
-mantiene la proyección del directorio (T04), validada en este laboratorio y en
-prueba manual local; esa implementación no está desplegada y las reglas de
-producción permanecen intactas.
+**R11 es la referencia operativa**, publicada según el responsable. El laboratorio conserva su copia versionada y las políticas anteriores. Sus runners históricos no consultan producción ni verifican R11. Los escenarios siguientes describen los contratos de sus fixtures; no son procedimientos de migración ni de despliegue.
 
 ## Archivos de reglas
 
@@ -31,9 +14,12 @@ producción permanecen intactas.
 | `rules/i03-choferes.rules.json` | Candidata histórica I03 de conductores; se conserva intacta y no se usa en la regresión actual. |
 | `rules/i03-choferes-asignaciones.rules.json` | Candidata acumulativa I03: conductores + asignaciones; se conserva intacta. |
 | `rules/i03-i04.rules.json` | Candidata acumulativa histórica I03 + I04: conductores, asignaciones y comentarios. Se conserva intacta; solo la usa el escenario interactivo B2. |
-| `rules/i03-i04-t03-piloto.rules.json` | Candidata acumulativa vigente I03 + I04 + T03: agrega `/pilotos`, `publicacionPiloto` y `/directorioPiloto`. Es la política de las suites I03, I04, T03 y de la integración Auth + RTDB; la suite de control conserva su política ficticia. |
+| `rules/i03-i04-t03-piloto.rules.json` | Política histórica T03: vínculo por placa y directorio diario. |
+| `rules/i03-i04-t03-r01-piloto.rules.json` | Política histórica R01: programación mensual en transición. |
+| `rules/i03-i04-t03-r01-r03-piloto.rules.json` | Política histórica R03: autorización del dispositivo independiente de placa, con transición legada. |
+| [`rules/i03-i04-t03-r01-r03-r11-piloto.rules.json`](rules/i03-i04-t03-r01-r03-r11-piloto.rules.json) | R11: contrato vigente sin permisos del modelo legado. Ver [esquema](../docs/architecture/firebase-schema.md). `lab.js` aún no tiene un modo propio para R11. |
 
-En la candidata acumulativa vigente, `/choferes` conserva la regla aprobada
+En la política histórica T03, `/choferes` conserva la regla de ese modelo
 (administrador lee el catálogo; conductor lee su perfil mediante
 `root.child('choferes_uids').child(auth.uid).val() === $dni`), con una exclusión
 adicional: un UID que existe en `/pilotos` no usa la rama legada. En
@@ -55,6 +41,8 @@ ser un entero de 1 a 5. `mensaje` vacío es válido y los demás campos actuales
 No se permiten sobrescrituras, modificaciones, eliminaciones ni lecturas.
 
 ## Candidata de PILOTO (T03)
+
+**Antecedente histórico.** No aplicar sus prerrequisitos al modelo vigente.
 
 `rules/i03-i04-t03-piloto.rules.json` agrega el contrato de reglas del modelo
 aprobado en ADR-032. La implementación de cliente no forma parte de esta
@@ -135,7 +123,7 @@ control:
 - T6: configuraciones inseguras y servicios ausentes rechazados.
 
 `tests/i03-choferes.test.js` conserva los 18 casos de conductores y se ejecuta
-contra la candidata vigente: catálogo e individuos para administrador,
+contra la candidata histórica de la suite: catálogo e individuos para administrador,
 conductor y estudiante; usuario no autenticado; vínculo ausente, cruzado,
 numérico y con objeto; escritura administrativa; escritura denegada para
 conductor y estudiante; lectura cerrada de `/choferes_uids`; y perfil histórico
@@ -169,7 +157,7 @@ directorio; y permisos residuales de usuario y feedback.
 
 `--test-concurrency=1` evita que un archivo cambie reglas mientras otro
 ejecuta pruebas. Cada archivo inicializa su propio entorno con su archivo de
-reglas; las suites I03, I04 y T03 cargan la candidata acumulativa vigente y el
+reglas; las suites I03, I04 y T03 cargan políticas históricas y el
 archivo de control carga `database.rules.json`. Los fixtures se cargan con
 `withSecurityRulesDisabled`; las aserciones de permisos usan clientes normales.
 `authenticatedContext` simula identidad para reglas: no es una prueba de login.
@@ -233,42 +221,7 @@ solo una referencia: abrir AdminWeb normalmente no lo conecta al laboratorio.
 
 ### Entorno T04 para el directorio de CENTRAL
 
-T04 usa la candidata acumulativa T03 y datos ficticios para reproducir el
-mantenimiento de `/directorioPiloto` desde CENTRAL:
-
-```powershell
-npm run t04
-```
-
-Arranca Auth:9099 y RTDB:9000 con el proyecto `demo-el-burrito-i03i04`, espera a
-que respondan, verifica el SHA-256 fijo de la candidata T03 y ejecuta
-`t04-seed.js`. El seed reemplaza la raíz de RTDB con:
-
-- administrador ficticio **DNI `90000004`** / contraseña **`T04-Admin-Local!`**;
-- conductores `34000001`–`34000004` (Ana, Bruno, Celia y Diego inactivo);
-- buses `T04-101` y `T04-202`;
-- asignaciones de hoy, mañana y ayer, incluido un conflicto de Celia en dos
-  buses, un perfil ausente, una entrada obsoleta y un registro histórico.
-
-El modo permanece abierto hasta **Ctrl+C en esa misma terminal**. Desde otra
-terminal, en `AdminWeb/`, `npm run rebuild:t04` y `npm run dev:t04` usan esos
-emuladores; el procedimiento completo y los resultados esperados están en el
-[README de CENTRAL](../AdminWeb/README.md#entorno-local-del-directorio-t04).
-`npm run dev:t04` sirve en `http://127.0.0.1:5174`.
-
-Para validar la integración T04 sin dejar el modo abierto:
-
-```powershell
-npm run test:t04
-```
-
-Arranca los emuladores, ejecuta el seed y corre las siete pruebas de
-`AdminWeb/tests/pilotDirectory.integration.test.ts` contra Auth y RTDB reales del
-emulador. Comprueba reconstrucción e idempotencia, cola de altas, renombres y
-estados, resolución de conflictos, alta de bus/perfil, rechazo atómico de una
-fila inválida y persistencia del directorio desde una sesión nueva. La
-validación T04 registró además 3/3 pruebas unitarias, 86/86 de regresión y 8/8
-escenarios manuales aprobados.
+**Histórico.** T04 usaba `t04-seed.js`, la política de transición y el directorio diario. La validación de entonces registró 7/7 pruebas de integración, 3/3 unitarias, 86/86 de regresión y 8/8 escenarios manuales. CENTRAL retiró el reconstruidor y las pruebas de proyección; `test:t04` todavía referencia un archivo eliminado y ya no es un procedimiento reproducible en esta rama. `r02` y `r03` conservan escenarios de transición con sus propias reglas; no equivalen a una suite R11.
 
 ## Aislamiento
 
@@ -284,8 +237,7 @@ escenarios manuales aprobados.
 - Una ejecución directa de `node --test tests/rules.test.js` sin emuladores
   debe fallar; no hay fallback a Firebase real.
 - La política de control usa solo rutas ficticias `/publico`, `/privado/{uid}` y `/bloqueado`.
-- La candidata vigente usa rutas reales de conductores, asignaciones,
-  comentarios, pilotos y directorio con datos exclusivamente ficticios.
+- Los escenarios históricos pueden usar rutas legadas con datos ficticios. Los nodos vigentes se definen en el esquema R11.
 - Los logs automáticos de Firebase quedan en esta carpeta. No se exportan datos.
 
 No se cambian variables globales de Windows. No usar comandos `deploy`,

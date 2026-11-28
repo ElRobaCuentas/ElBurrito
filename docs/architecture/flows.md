@@ -108,8 +108,7 @@ parámetros de `movement.ts` son calibración pendiente, no valores definitivos
 lo contrasta con la sesión vigente antes de crear un hijo mediante
 `push().set()`, con `ServerValue.TIMESTAMP`. Las reglas publicadas exigen
 creación con UID propio y rating entero 1–5; deniegan editar o borrar
-comentarios. Los permisos de conductores y asignaciones se detallan en
-`firebase-schema.md` §9.
+comentarios. Los permisos vigentes se detallan en `firebase-schema.md` §9.
 
 ### 5.5 Autenticación de El Burrito
 
@@ -135,105 +134,48 @@ corresponde.
 ### 5.6 Flujo administrativo
 
 ```
-createChofer:
-    Auth temporal (${dni}@conductor.com)
-    → /choferes/{dni}
-    → /choferes_uids/{uid}
+createChofer → /choferes/{dni} (perfil, sin cuenta Auth)
 
 createBus:
     → /buses/{placa}
     → /ubicacion_buses/{placa} = { isActive:false }
 
-createAsignacion:
-    → /asignaciones/{pushId} con choferId, busId, fecha, activo,
-      createdAt y createdBy
+Guardar programación mensual → un update raíz:
+    /programacionMensual/{mes} + /directorioMensualPiloto/{mes}
+
+Seleccionar bus operativo → /busOperativo (independiente de la programación)
 
 createAdmin:
     Auth temporal (${dni}@admin.com)
     → /administradores/{uid}
 
-Provisión manual (Consola; todavía no hay pantalla):
-    /pilotos/{uid} = { busId }
-    /buses/{busId}/publicacionPiloto =
-        { modo: "tecnico", uid } | { modo: "legado" }
-
-Proyección diaria (T04 implementada en CENTRAL; no desplegada):
-    lectura de /asignaciones, /choferes, /buses y /directorioPiloto
-    → cálculo de días afectados y elegibilidad
-    → update() raíz con el origen y /directorioPiloto/{busId}/{fecha}
-      (o null cuando el día queda sin filas)
-
-Reconstrucción manual (mismo cálculo):
-    recalcular todo el alcance hoy+ y eliminar días obsoletos
+Provisión manual (Consola) → cuenta Auth técnica y /pilotos/{uid} = true
 ```
 
-Los payloads completos, reglas e índices están en `firebase-schema.md`. Las
-validaciones y limitaciones del panel están en §3.1.
+La pantalla solo ofrece perfiles con `activo:true` para nuevas selecciones; conserva los inactivos ya guardados. El escritor valida el mes, la placa y la existencia y nombres de los perfiles, pero no aplica un filtro de `activo` a todos los IDs persistidos. El directorio es una foto de nombres en el momento de guardar, no un reflejo en vivo de cada edición de perfil. Un guardado sin conductores elimina la proyección del mes.
 
-`/asignaciones` es la fuente de verdad administrativa. El directorio es una
-proyección derivada que solo contiene `nombreVisible`; si divergen, prevalece
-la asignación. Las operaciones de asignación, conductor o bus envían el cambio de
-origen y, cuando corresponde, los días afectados en un `update()` multirruta: RTDB guarda todas las
-rutas enviadas o ninguna, pero no protege la lectura previa. La operación asume
-un único escritor administrativo a la vez; es una condición operativa, no una
-garantía de reglas (ADR-032).
+`monthlySchedule.ts` serializa guardados por instancia y comprueba la sesión antes de escribir. No coordina pestañas; la escritura multirruta no bloquea las lecturas previas. El CRUD de perfiles y buses ya no usa el escritor diario. El bus operativo no puede eliminarse mientras esté seleccionado (UI, servicio y reglas). Ver [esquema y permisos](firebase-schema.md).
 
-La elegibilidad exige asignación activa, fecha válida en el alcance (hoy o
-futura en `America/Lima`), conductor existente y activo con nombre y apellidos
-no vacíos, y bus existente, independientemente de su estado `activo`. Los registros inválidos, perfiles o buses ausentes
-se omiten y la reconstrucción los reporta. Si un conductor tiene más de una asignación activa
-para la misma fecha, se excluyen todas sus filas y se reporta un conflicto.
-Cancelar un lado recalcula la fecha y restaura el otro bus en la misma
-escritura. La reconstrucción es idempotente y reporta `issues`, `upsertedDays`
-y `removedDays`.
-
-`pilotDirectoryWriter.ts` encola lectura, cálculo y confirmación dentro de una
-instancia; la cola no coordina pestañas ni sesiones. La implementación T04 está
-validada en emuladores y prueba manual local, pero no está desplegada; PILOTO
-todavía no consume el directorio.
-
-### 5.7 Autenticación y publicación de PILOTO (modelo aprobado)
-
-Estado: ADR-032 aprobado; reglas candidatas validadas en FirebaseLab y
-proyección T04 implementada y validada localmente en CENTRAL. El cliente de
-PILOTO sigue usando el login legado por DNI; la autenticación técnica, el PIN,
-el consumo del directorio y la nueva interfaz no están implementados.
+### 5.7 Autenticación y publicación de PILOTO
 
 ```text
 Arranque
-    → Firebase Auth (cuenta técnica del dispositivo)
-    → PIN local de 4 dígitos (pendiente; funciona sin red)
-    → /pilotos/{uid} = { busId }
-    → /directorioPiloto/{busId}/{fechaLima}
-    → nombres visibles del día
+    → Firebase Auth (cuenta técnica del servicio)
+    → verificación de /busOperativo y denegación en /administradores/{uid}
+    → PIN local → /directorioMensualPiloto/{mes} (nombres visibles)
 
 INICIAR
-    → mismo motor de tracking, sin cambios
+    → permisos, verificación de placa y motor de tracking
     → updateBusLocation() → /ubicacion_buses/{busId}
 
 DETENER
     → stopBusService() → isActive:false
 ```
 
-- El PIN se valida en el dispositivo, no se envía a RTDB y no sustituye la
-  sesión de Firebase Auth. Debe usar almacenamiento seguro y limitar intentos;
-  el mecanismo concreto se decide en T06.
-- «BLOQUEAR APP» vuelve al PIN sin `signOut()`, solo cuando la detención local
-  terminó. Detener el recorrido y cerrar sesión siguen siendo acciones
-  distintas (ADR-026).
-- La autorización de publicación depende de `publicacionPiloto`. El modo
-  `legado` admite a un conductor indexado que no esté en `/pilotos`; el modo
-  `tecnico` exige que `publicacionPiloto/uid` y `/pilotos/{uid}/busId`
-  coincidan con el bus. El payload de tracking no cambia.
-- La revocación retira `publicacionPiloto/uid` manteniendo `modo: "tecnico"` y
-  deshabilita la cuenta Auth. RTDB rechaza lecturas del vínculo y del
-  directorio, publicación y parada aunque el token anterior siga vigente. El
-  vínculo `/pilotos` se conserva para evitar el fallback legado.
-- Un día sin asignaciones elegibles se representa por ausencia del nodo de
-  fecha. Una lectura autorizada con `exists() === false` significa «sin
-  conductores»; un error de permisos o conexión no es un día vacío.
-- Durante la transición conviven el APK legado y las cuentas técnicas. Cada bus
-  preexistente necesita un modo explícito antes de desplegar las reglas nuevas.
+- El PIN de cuatro dígitos se verifica localmente por UID con HMAC y Android Keystore; cinco fallos limitan intentos. La configuración inicial requiere autorización técnica y la recuperación exige reautenticación. Un PIN ya configurado permite desbloqueo local sin red salvo revocación conocida; no concede permisos remotos ni garantiza que INICIAR esté habilitado (ver [respaldo offline](tracking.md#86-identidad-i08-y-respaldo-offline)).
+- El PIN no viaja a Firebase. Bloquear la app conserva la sesión y solo se ofrece con el motor libre. Una denegación técnica invalida el desbloqueo; si hay una ejecución activa, la app conserva los controles de parada.
+- El mes se calcula en Lima. Elegir un conductor es opcional y visual: no publica identidad, no inicia ni detiene el GPS. Un directorio vacío informa «No hay conductores programados»; una lectura fallida no se presenta como mes vacío.
+- La habilitación se administra por UID en `/pilotos`; retirarla corta los accesos técnicos sujetos a R11. La cuenta individual y el vínculo por placa son históricos.
 
 ## 6. Componentes Principales
 
@@ -245,15 +187,12 @@ pertenecen al README de cada aplicación; esta tabla es el mapa de arquitectura.
 | Archivo | Responsabilidad |
 |---------|----------------|
 | `index.js` | Registro de la app; comentario sobre persistencia desactivada; import de gesture-handler |
-| `src/DriverApp.tsx` | Auth gate (login ↔ tracking conductor); sincronización de Crashlytics |
-| `src/screen/LoginDriverScreen.tsx` | Login con DNI, construcción del email y manejo de errores |
-| `src/screen/SendCoordinates.tsx` | Asignación diaria, permisos, foreground service, GPS, heartbeat, watchdog, debug |
+| `src/DriverApp.tsx` | Sesión técnica, desbloqueo, conectividad y sincronización de Crashlytics |
+| `src/screen/PilotAccessScreen.tsx`, `src/services/pilotAccess.ts` | Credenciales técnicas, autorización y PIN nativo |
+| `src/screen/MonthlyDrivers.tsx`, `src/services/pilotTripAccess.ts` | Nombres del mes y resolución de inicio por placa, respectivamente |
+| `src/screen/SendCoordinates.tsx` | Permisos, foreground service, GPS, heartbeat, watchdog y parada |
 | `src/services/firebase_service.ts` | `updateBusLocation()` y `stopBusService()` contra RTDB |
 | `src/shared/utils/timeout.ts` | Helper con timeout para lecturas RTDB |
-
-El modelo técnico de ADR-032 todavía no agrega componentes: no existen pantallas
-de PIN, servicios de directorio ni autenticación técnica en el código actual.
-Esta tabla inventaría lo implementado.
 
 ### CENTRAL (AdminWeb)
 
@@ -267,13 +206,12 @@ Esta tabla inventaría lo implementado.
 | `src/shared/layout/AppShell.tsx` | Sidebar, topbar y drawer móvil; provee la sesión |
 | `src/shared/layout/SessionContext.tsx` | Datos del admin en sesión (`useSession`) |
 | `src/shared/ui/*` | Primitivas de UI y overlays (Button, Field, Card, Modal/ConfirmDialog, Toast, Icon) |
-| `src/features/admin/services/admin_service.ts` | CRUD con Auth temporal + RTDB |
-| `src/features/admin/services/pilotDirectory.ts` | Cálculo de elegibilidad, conflictos y días derivados |
-| `src/features/admin/services/pilotDirectoryWriter.ts` | Cola local y escritura multipath; reconstrucción |
+| `src/features/admin/services/admin_service.ts` | Perfiles y buses en RTDB; Auth temporal solo para alta de administradores |
+| `src/features/admin/services/monthlySchedule.ts` | Guardado multirruta de programación y directorio mensual |
 | `src/features/admin/services/admin_check.ts` | `existeAdministrador(uid)` con timeout |
 | `src/features/admin/screen/ChoferesScreen.tsx` | Gestión de conductores |
 | `src/features/admin/screen/BusesScreen.tsx` | CRUD de buses |
-| `src/features/admin/screen/AsignacionesScreen.tsx` | Asignaciones por fecha (alta y cancelación) |
+| `src/features/admin/screen/MonthlyScheduleScreen.tsx` | Programación mensual y selección de perfiles activos |
 | `src/features/admin/screen/AdminsScreen.tsx` | Gestión de administradores |
 | `src/features/pulso/services/pulso_service.ts` | Cliente de `GET /api/pulso` con el token de sesión y validación del contrato |
 | `src/features/pulso/pulsoPresentation.ts` | Etiquetas y formato es-PE de la pantalla PULSO |
@@ -306,37 +244,23 @@ Esta tabla inventaría lo implementado.
 
 ## 7. Servicios Externos
 
-Firebase es el backend administrado del ecosistema. El proyecto no mantiene un
-servidor propio ni una API intermedia.
+Firebase es el backend administrado del tracking y del panel. PULSO añade un Worker de lectura administrativa y D1; no interviene en la publicación ni en el listener del mapa.
 
 ### Firebase
 
 | Servicio | PILOTO | El Burrito | CENTRAL |
 |----------|------------------|------------|----------|
-| Firebase Auth | Login de conductor | Login email/password + Google Sign-In | Login de admin y creación de cuentas con app temporal |
-| Firebase RTDB | `/ubicacion_buses/{busId}` (write), `/asignaciones` y `/choferes` (read) | `/ubicacion_buses` (listen), `/usuarios`, `/comentarios` | CRUD de configuración y lectura de listas |
+| Firebase Auth | Cuenta técnica | Login email/password + Google Sign-In | Login y alta de administradores con app temporal |
+| Firebase RTDB | Publica por placa; lee bus operativo y directorio mensual | `/ubicacion_buses` (listen), `/usuarios`, `/comentarios` | Gestión de configuración y listas |
 | Firebase Analytics | No | Eventos de usuario (mapa abierto, mapa centrado) | No documentado como uso activo |
 | Firebase Crashlytics | Sí (`setUserId` con UID o cadena vacía) | Configuración presente; no se acreditó telemetría activa en esta revisión | No documentado como uso activo |
 | `ServerValue.TIMESTAMP` | No | Sí (`ultimaConexion`, feedback) | No; los registros administrativos usan `Date.now()` |
 | Firebase Hosting | No | No | Sirve `dist/` con rewrites SPA y cache de assets |
 
-> **CENTRAL** usa Firebase Auth para login y alta de cuentas, y RTDB para
-> `/choferes`, `/buses`, `/asignaciones`, `/choferes_uids` y
-> `/administradores`.
-
-> **Modelo aprobado (ADR-032):** PILOTO leerá `/pilotos/{uid}` y una
-> fecha de `/directorioPiloto/{busId}`, y su escritura de tracking dependerá de
-> `/buses/{busId}/publicacionPiloto` (modo `legado` o `tecnico`). CENTRAL ya
-> implementa el mantenimiento multirruta del directorio (T04), validado en
-> local y no desplegado. El cliente de PILOTO sigue pendiente y las reglas son
-> candidatas de FirebaseLab.
-
 > **Identidad y diagnóstico (I11):** `DriverApp.tsx` solicita
 > `setUserId(uid)` cuando Firebase Auth entrega un usuario y `setUserId('')`
 > cuando entrega `null`, incluido el arranque sin sesión. La limpieza no
-> elimina reportes históricos. El panel deja de imprimir nombre, DNI y prefijo
-> del DNI; conserva GPS, heartbeat, Firebase, bus, asignaciones, permisos,
-> watchdog, parada y errores con stack trace.
+> elimina reportes históricos. En modo laboratorio se omite esa sincronización. El UID técnico no identifica a la persona seleccionada en el directorio.
 
 ### Mapbox
 

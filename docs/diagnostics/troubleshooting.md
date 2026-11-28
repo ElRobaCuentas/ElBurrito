@@ -17,7 +17,7 @@ comprobar**, **cómo interpretarlo** y **qué hacer**.
 | Si el problema es… | Empezar en |
 |--------------------|------------|
 | No puedo entrar o crear una cuenta | §5 Acceso y autenticación |
-| No tengo asignación o no puedo iniciar | §4 Asignaciones e inicio |
+| No hay bus operativo válido o no puedo iniciar | §4 Firebase, bus operativo e inicio |
 | No hay GPS o el servicio se reinicia | §6 Servicio Android / §7 Tracking |
 | Faltan permisos o notificaciones | §6 Foreground service |
 | El bus no aparece, está congelado o desactualizado | §7 Bus y tracking |
@@ -71,25 +71,22 @@ reciente ni una entrega remota.
 | Cómo interpretar | La validación es de configuración cliente, no de secretos. Un build sin variables reproduce el fallo aunque el código sea correcto. |
 | Acción | Completar las variables y reconstruir. No versionar `.env`. |
 
-## 4. Firebase, asignaciones e inicio
+## 4. Firebase, bus operativo e inicio
 
-### «No tienes un bus asignado para hoy»
-
-| Paso | Qué comprobar |
-|------|---------------|
-| Síntoma | El conductor inicia sesión, pero INICIAR informa que no hay asignación. |
-| Qué comprobar | En `/asignaciones`, que exista una entrada con `choferId` igual al DNI autenticado, `fecha` igual a la fecha `America/Lima` actual y `activo: true`; que `busId` sea válido. |
-| Cómo interpretar | La consulta filtra por conductor y fecha al resolver. Una fecha de ayer/mañana, una asignación inactiva, un `busId` vacío o datos inválidos bloquean el inicio. Los turnos son informativos: no arrancan ni detienen el tracking. |
-| Acción | Crear o corregir la asignación en CENTRAL con la fecha y el conductor correctos. |
-
-### La consulta de asignación falla o devuelve vacío
+### «No hay un bus operativo válido»
 
 | Paso | Qué comprobar |
 |------|---------------|
-| Síntoma | PILOTO informa error al consultar `/asignaciones`, o la consulta devuelve vacío sin motivo visible. |
-| Qué comprobar | Sesión del conductor, datos del nodo y reglas RTDB. En las reglas, si existe el índice; en la consola de la app, si aparece una advertencia por índice. |
-| Cómo interpretar | La falta de `.indexOn: "choferId"` afecta al **rendimiento** y puede generar una advertencia; **no deniega por sí sola** ni explica automáticamente un resultado vacío. La autorización depende de las reglas y de que la consulta cumpla el contrato. Un resultado vacío también puede deberse a datos ausentes o a la fecha resuelta. |
-| Acción | Corregir primero reglas, sesión o datos. Agregar el índice solo si la advertencia o el rendimiento lo justifican. Ver índices y reglas en `../architecture/firebase-schema.md`. |
+| Síntoma | INICIAR rechaza la placa o la pantalla indica «Por verificar». |
+| Qué comprobar | `/busOperativo` debe contener la placa de un bus registrado. Distinguir placa inválida, cuenta denegada y fuente inaccesible. |
+| Acción | Usar el selector de Buses en CENTRAL si hace falta corregir la placa; para sustituirla, seguir el orden de [tracking §8.5](../architecture/tracking.md#85-relevos-y-sustitución-del-vehículo). |
+
+### No aparecen conductores programados
+
+| Paso | Qué comprobar |
+|------|---------------|
+| Qué comprobar | Mes actual de Lima, guardado de la programación, proyección `/directorioMensualPiloto/{mes}` y autorización técnica. |
+| Cómo interpretar | Una lectura fallida no se muestra como «No hay conductores programados». El directorio es informativo y no bloquea INICIAR. |
 
 ### `PERMISSION_DENIED` en lecturas o feedback
 
@@ -97,26 +94,15 @@ reciente ni una entrega remota.
 |------|---------------|
 | Síntoma | Una lectura permitida falla con `PERMISSION_DENIED`, o el feedback no se puede crear, editar ni borrar. |
 | Qué comprobar | Sesión y UID; path y operación exactos; que la consulta cumpla la regla; en feedback, que se cree un hijo nuevo con UID propio y rating entero 1–5. |
-| Cómo interpretar | La regla distingue lectura, creación, edición y borrado. Un estudiante no debe leer `/choferes` ni `/asignaciones` completas; el conductor consulta su perfil y sus asignaciones; CENTRAL conserva acceso admin. Editar o borrar feedback ajeno se deniega. |
+| Cómo interpretar | La regla distingue lectura, creación, edición y borrado. La cuenta técnica no tiene acceso al catálogo de conductores; solo lee los nombres de un mes concreto. No se permite editar o borrar feedback, ni siquiera el propio. |
 | Acción | Contrastar sesión, consulta y contrato antes de ampliar permisos. No usar `PERMISSION_DENIED` como evidencia de un índice faltante. Ver `../architecture/firebase-schema.md` §9. |
 
-### INICIAR sin red rechaza la asignación (I08)
+### INICIAR sin red no puede verificar el bus operativo
 
 | Paso | Qué comprobar |
 |------|---------------|
-| Síntoma | Sin red, INICIAR muestra «No se pudo validar la asignación…» aunque la pantalla ya mostraba la asignación del día. |
-| Qué comprobar | Si la desconexión está confirmada por `.info/connected == false`; si existe una asignación válida del mismo conductor y día en memoria; y si la consulta falló por timeout aislado. |
-| Cómo interpretar | El respaldo solo se habilita con desconexión confirmada, no con cualquier timeout. Vive en memoria: no sobrevive al proceso ni detecta altas, cancelaciones o cambios administrativos hechos offline. |
-| Acción | Recuperar la conexión y reintentar. Si hay PARADA LOCAL NO CONFIRMADA, resolverla antes de volver a INICIAR. Ver ADR-028 y CASO 021 de `resolved-bugs/driverapp.md`. |
-
-### Hay más de una asignación para el conductor y la fecha
-
-| Paso | Qué comprobar |
-|------|---------------|
-| Síntoma | El inicio bloquea por asignaciones contradictorias. |
-| Qué comprobar | Si existen dos o más entradas activas del mismo `choferId` para la misma `fecha`, o si alguna contradice explícitamente el conductor consultado. |
-| Cómo interpretar | La validación de exclusividad es previa, no atómica: dos altas concurrentes podrían duplicar. No valida que el bus esté libre; varios conductores pueden compartir bus. |
-| Acción | Cancelar o corregir duplicados en AdminWeb. Un turno relevo no debe crear otra asignación. |
+| Qué comprobar | Que el SDK haya conectado antes y después marque desconexión; que el mismo UID técnico haya verificado una placa ese día de Lima y que siga en memoria. |
+| Acción | Recuperar la conexión y reintentar. Si DETENER no se completó localmente, resolver primero la parada. Ver [respaldo offline](../architecture/tracking.md#86-identidad-i08-y-respaldo-offline). |
 
 ## 5. Acceso y autenticación
 
@@ -133,23 +119,20 @@ El flujo vigente vive en CENTRAL. La reproducción original en DriverApp es
 histórica y no describe el flujo actual de esa app (`resolved-bugs/`,
 CASO 014).
 
-### Login de conductor: `auth/user-not-found`
+### PILOTO: no se puede verificar el acceso técnico
 
 | Paso | Qué comprobar |
 |------|---------------|
-| Síntoma | El conductor no inicia sesión; Auth devuelve `auth/user-not-found`. |
-| Qué comprobar | Que el DNI sea el correcto y que exista la cuenta `${dni}@conductor.com` en Firebase Authentication. |
-| Cómo interpretar | La cuenta no existe o el identificador introducido no coincide. No confundir con contraseña incorrecta ni con un fallo de red. |
-| Acción | Crear o corregir el conductor desde AdminWeb. La contraseña inicial es el DNI; cambiarla antes de producción real. |
+| Qué comprobar | Sesión técnica correcta, entorno Firebase, `databaseURL` HTTPS en la configuración nativa de release y vínculo booleano `/pilotos/{uid}` habilitado. El UID técnico no debe ser administrador. |
+| Cómo interpretar | Red o configuración incompleta no equivalen a una denegación. El PIN no habilita el UID en Firebase; olvidar el PIN requiere reautenticación técnica. |
+| Acción | Revisar el [flujo de acceso](../architecture/flows.md#57-autenticación-y-publicación-de-piloto). No crear cuentas individuales en CENTRAL. |
 
 ### Error al crear un conductor
 
 | Paso | Qué comprobar |
 |------|---------------|
-| Síntoma | CENTRAL muestra «Error de autenticación» al crear un conductor. |
-| Qué comprobar | Si la cuenta de Auth llegó a crearse; si existe `/choferes/{dni}` y el índice correspondiente; y el error concreto de Auth o RTDB en la consola. |
-| Cómo interpretar | Auth y RTDB **no se crean de forma atómica**: primero se crea la cuenta y después se escriben los nodos. Un fallo posterior de RTDB puede mostrarse con el mismo mensaje genérico. La app temporal de Auth debe usar `inMemoryPersistence`; CENTRAL no depende de `google-services.json`. |
-| Acción | Si Auth existe pero falta RTDB, corregir o reintentar la creación sin duplicar la cuenta. Si falla la app temporal, revisar la inicialización y la configuración web de Firebase. Ver ADR-011/ADR-025 y `admin_service.ts`. |
+| Qué comprobar | DNI válido, perfil no duplicado en `/choferes/{dni}` y sesión administrativa vigente antes de guardar. |
+| Cómo interpretar | El alta crea un perfil RTDB, sin cuenta de Authentication ni índice por UID. |
 
 ### Google Sign-In no completa el acceso
 
@@ -234,7 +217,7 @@ CASO 014).
 | Síntoma | Hay fix GPS, pero no se actualiza `/ubicacion_buses/{busId}`. |
 | Qué comprobar | `busId` no vacío; sesión y permisos RTDB de escritura; errores de `writeLocation`; conectividad; que no se esté escribiendo en `/ubicacion_buses/null`. |
 | Cómo interpretar | Un error de permisos, una escritura a un bus inexistente o un fallo de red impiden la publicación. Que el servicio esté activo no confirma la escritura. |
-| Acción | Corregir la asignación/busId y las reglas de escritura. Revisar el error concreto de RTDB; no ampliar permisos sin contrastar el contrato. |
+| Acción | Revisar la placa fijada al iniciar, su existencia en el catálogo y la habilitación técnica R11. No ampliar permisos sin contrastar el contrato. |
 
 ### El bus no aparece en El Burrito
 
@@ -350,12 +333,11 @@ no deben presentarse como resueltos.
 | I06-B: timestamps futuros | Rechazo >5 min implementado en código integrado; validación física prolongada y publicación de APK no acreditadas. |
 | I04: reglas de lectura/feedback | Hubo confirmación de publicación y operación el 03/11; no hay volcado versionado de reglas ni inspección live actual. El contrato vigente está en `../architecture/firebase-schema.md`. |
 | I07: cierre local/remoto | Implementado e integrado; el residual del wrapper 4.1.0 está en CASO 020. |
-| I08: asignación offline | Consulta y respaldo en memoria implementados; no detecta cambios administrativos offline. |
+| Inicio técnico offline | Última placa verificada para el mismo UID y día, solo con desconexión confirmada; no detecta cambios administrativos offline. |
 | I11: identidad de diagnóstico | `setUserId(uid)`/`setUserId('')` solicitado por la app; la aplicación nativa/recepción de reportes no está acreditada por las pruebas registradas. |
 | Un solo bus visible en El Burrito | Límite del MVP; multi-bus está en `../planning/roadmap.md`. |
 | Sin geofencing ni cierre automático de vueltas | Límite del MVP; ver `../planning/roadmap.md` y ADR-020. |
 | Sin cierre remoto garantizado | No hay `onDisconnect`; si el proceso muere, `isActive` puede quedar en `true`. El heartbeat no garantiza cierre. Ver ADR-026. |
-| Respaldo offline de la asignación | En memoria; no sobrevive al proceso ni cubre cambios administrativos offline. Solo se habilita con `.info/connected == false`. |
 | Etiqueta «Servicio de ubicación activo» | Describe el servicio Android local; no confirma publicación en RTDB ni conexión. |
 | iOS no soportado en PILOTO | Limitación de plataforma. |
 | Deriva GPS en interiores | Observada el 24/08/2026; no se afirma que siga ocurriendo. ADR-020 sigue experimental. |

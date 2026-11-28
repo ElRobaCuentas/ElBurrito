@@ -74,9 +74,7 @@ archivo.
 
 - La gestión de conductores, buses y asignaciones **ya no vive aquí**. La app es
   de solo lectura respecto al tracking (auth, mapa y feedback).
-- La creación de cuentas y la escritura de `/choferes`, `/buses`,
-  `/asignaciones` y `/administradores` se hacen desde **CENTRAL**. No las
-  reintroduzcas en El Burrito.
+- CENTRAL gestiona perfiles de conductores, buses, programación mensual y administradores. El Burrito no consulta esas rutas ni `/busOperativo`: conserva el listener público de `/ubicacion_buses` sin placa fija. No reintroduzcas operaciones administrativas en la app.
 
 ### 4.4 Ciclo de tracking
 
