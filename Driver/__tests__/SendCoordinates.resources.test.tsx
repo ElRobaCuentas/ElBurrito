@@ -5,6 +5,7 @@ import BackgroundJob from 'react-native-background-actions';
 import Geolocation from '@react-native-community/geolocation';
 import {SendCoordinates} from '../src/screen/SendCoordinates';
 import {stopBusService, updateBusLocation} from '../src/services/firebase_service';
+jest.mock('../src/screen/MonthlyDrivers', () => ({MonthlyDrivers: () => null}));
 
 const mockNative = {start: jest.fn(), stop: jest.fn()};
 const mockRef = jest.fn();
@@ -22,7 +23,7 @@ jest.mock('@react-native-firebase/crashlytics', () => ({
   __esModule: true, default: () => ({recordError: jest.fn()}),
 }));
 jest.mock('@react-native-firebase/auth', () => ({
-  __esModule: true, default: () => ({signOut: jest.fn()}),
+  __esModule: true, default: () => ({currentUser: {uid: 'pilot'}, signOut: jest.fn()}),
 }));
 jest.mock('@react-native-community/geolocation', () => ({
   __esModule: true,
@@ -176,7 +177,7 @@ describe('I07 Paso 2: recursos reales de locationTask con wrapper JS real', () =
       fakeClearInterval(handle);
     });
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni="12345678" />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'AHK-459', resolveStart: async () => ({busId: 'AHK-459', offline: false}), onLock: jest.fn()}} />);
     });
   }, 15000); // Presupuesto del arranque en frío de React Native, no espera del motor.
 

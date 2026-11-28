@@ -11,7 +11,6 @@ import { SessionContext } from './SessionContext';
 
 const NAV_ITEMS: { to: string; label: string; icon?: IconName }[] = [
   { to: '/', label: 'Programación mensual', icon: 'calendar' },
-  { to: '/asignaciones', label: 'Asignaciones legadas', icon: 'assignment' },
   { to: '/choferes', label: 'Conductores', icon: 'drivers' },
   { to: '/buses', label: 'Buses', icon: 'bus' },
   { to: '/admins', label: 'Administradores', icon: 'admins' },
@@ -22,7 +21,6 @@ const TITLES: Record<string, string> = {
   '/': 'Programación mensual',
   '/choferes': 'Conductores',
   '/buses': 'Buses',
-  '/asignaciones': 'Asignaciones legadas',
   '/admins': 'Administradores',
   '/pulso': 'PULSO',
 };

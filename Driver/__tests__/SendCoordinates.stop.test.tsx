@@ -4,6 +4,7 @@ import TestRenderer, {act} from 'react-test-renderer';
 import BackgroundJob from 'react-native-background-actions';
 import Geolocation from '@react-native-community/geolocation';
 import {SendCoordinates} from '../src/screen/SendCoordinates';
+jest.mock('../src/screen/MonthlyDrivers', () => ({MonthlyDrivers: () => null}));
 
 const mockNative = {start: jest.fn(), stop: jest.fn()};
 const mockRef = jest.fn();
@@ -96,7 +97,7 @@ describe('I07 Paso 3: cierre local, servicio Firebase real y orden de escrituras
   const remount = async () => {
     await act(async () => { renderer.unmount(); });
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni="12345678" />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'AHK-459', resolveStart: async () => ({busId: 'AHK-459', offline: false}), onLock: jest.fn()}} />);
     });
     if (hasText('DETENER RECORRIDO')) { lastStop = action('DETENER RECORRIDO'); }
   };
@@ -144,7 +145,7 @@ describe('I07 Paso 3: cierre local, servicio Firebase real y orden de escrituras
     jest.spyOn(console, 'error').mockImplementation(() => {});
     emit = jest.spyOn(DeviceEventEmitter, 'emit');
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni="12345678" />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'AHK-459', resolveStart: async () => ({busId: 'AHK-459', offline: false}), onLock: jest.fn()}} />);
     });
   }, 15000);
 
@@ -494,7 +495,7 @@ describe('I07 Paso 3: cierre local, servicio Firebase real y orden de escrituras
     await act(async () => { renderer.unmount(); });
     await act(async () => { recoveryStop.resolve(); await stopping.operation; });
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni="12345678" />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'AHK-459', resolveStart: async () => ({busId: 'AHK-459', offline: false}), onLock: jest.fn()}} />);
     });
     expect(hasText('Detenido')).toBe(true);
     await act(async () => { await jest.advanceTimersByTimeAsync(90000); });

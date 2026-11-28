@@ -4,6 +4,7 @@ import TestRenderer, {act} from 'react-test-renderer';
 import BackgroundJob from 'react-native-background-actions';
 import {SendCoordinates} from '../src/screen/SendCoordinates';
 import {stopBusService} from '../src/services/firebase_service';
+jest.mock('../src/screen/MonthlyDrivers', () => ({MonthlyDrivers: () => null}));
 
 const mockNative = {start: jest.fn(), stop: jest.fn()};
 const mockRef = jest.fn();
@@ -28,7 +29,7 @@ jest.mock('@react-native-firebase/crashlytics', () => ({
 }));
 jest.mock('@react-native-firebase/auth', () => ({
   __esModule: true,
-  default: () => ({signOut: jest.fn()}),
+  default: () => ({currentUser: {uid: 'pilot'}, signOut: jest.fn()}),
 }));
 jest.mock('@react-native-community/geolocation', () => ({
   __esModule: true,
@@ -118,7 +119,7 @@ describe('I07 Paso 1: intención compartida y vigencia de operaciones', () => {
     emit = jest.spyOn(DeviceEventEmitter, 'emit');
     jest.spyOn(console, 'error').mockImplementation(() => {});
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni="12345678" />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'AHK-459', resolveStart: async () => ({busId: 'AHK-459', offline: false}), onLock: jest.fn()}} />);
     });
   });
 
@@ -301,7 +302,7 @@ describe('I07 Paso 1: intención compartida y vigencia de operaciones', () => {
     await start();
     await act(async () => { renderer.unmount(); });
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni="12345678" />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'AHK-459', resolveStart: async () => ({busId: 'AHK-459', offline: false}), onLock: jest.fn()}} />);
     });
     lastStop = action('DETENER RECORRIDO');
     expect(mockNative.start).toHaveBeenCalledTimes(1);

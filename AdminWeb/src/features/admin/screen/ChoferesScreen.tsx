@@ -58,7 +58,7 @@ export const ChoferesScreen = () => {
     setCreating(true);
     try {
       await AdminService.createChofer({ dni: dniNormalizado, nombre, apellidos });
-      toast.success('Conductor registrado. Su clave inicial es su DNI.');
+      toast.success('Conductor registrado.');
       setDni('');
       setNombre('');
       setApellidos('');
@@ -106,7 +106,7 @@ export const ChoferesScreen = () => {
   return (
     <div className="workbench">
       <Card>
-        <CardHeader title="Registrar nuevo conductor" description="Su contraseña inicial será su DNI." />
+          <CardHeader title="Registrar nuevo conductor" />
         <div className="card-body">
           <Field
             id="chofer-dni"

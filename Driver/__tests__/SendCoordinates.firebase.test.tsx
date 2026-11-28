@@ -5,6 +5,7 @@ import BackgroundJob from 'react-native-background-actions';
 import Geolocation from '@react-native-community/geolocation';
 import {SendCoordinates} from '../src/screen/SendCoordinates';
 import * as firebaseService from '../src/services/firebase_service';
+jest.mock('../src/screen/MonthlyDrivers', () => ({MonthlyDrivers: () => null}));
 
 const mockUpdate = jest.fn();
 const mockRecordError = jest.fn();
@@ -21,7 +22,7 @@ jest.mock('@react-native-firebase/crashlytics', () => ({
 }));
 jest.mock('@react-native-firebase/auth', () => ({
   __esModule: true,
-  default: () => ({signOut: jest.fn()}),
+  default: () => ({currentUser: {uid: 'pilot'}, signOut: jest.fn()}),
 }));
 jest.mock('react-native-background-actions', () => ({
   __esModule: true,
@@ -97,7 +98,7 @@ describe('I01: tarea real GPS → servicio Firebase → diagnóstico', () => {
     jest.spyOn(PermissionsAndroid, 'request').mockResolvedValue(PermissionsAndroid.RESULTS.GRANTED);
 
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni="12345678" />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'EAP-439', resolveStart: async () => ({busId: 'EAP-439', offline: false}), onLock: jest.fn()}} />);
     });
     let start = renderer.root.findByProps({children: 'INICIAR RECORRIDO'});
     while (typeof start.props.onPress !== 'function') {

@@ -87,11 +87,6 @@ export const BusesScreen = () => {
         toast.error('Selecciona otro bus operativo antes de eliminar este bus.');
         return;
       }
-      const tieneAsignacion = await AdminService.hasActiveOrFutureBusAssignment(bus.placa);
-      if (tieneAsignacion) {
-        toast.error('Este bus tiene una asignación activa o programada. Cancélala primero.');
-        return;
-      }
       await AdminService.deleteBus(bus.placa);
       toast.success(`Bus ${bus.placa} eliminado correctamente.`);
     } catch (error) {

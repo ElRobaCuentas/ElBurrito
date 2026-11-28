@@ -9,10 +9,9 @@ import {
 import {
   connectT04TemporaryAuth, firebaseConfig, firebaseDatabase,
 } from '../../../shared/config/firebase';
-import { getLimaDateString, isDateOnOrAfter } from '../../../shared/utils/date';
 import { isValidDni, normalizeDni } from '../../../shared/utils/dni';
-import { createPilotDirectoryWriter } from './pilotDirectoryWriter';
 import { createMonthlyScheduleWriter } from './monthlySchedule';
+import { isPathKey } from './pilotDirectory';
 
 export interface Chofer {
   dni: string;
@@ -31,20 +30,6 @@ export interface Bus {
   creadoPor?: string | null;
 }
 
-export interface Asignacion {
-  id: string;
-  choferId: string;
-  busId: string;
-  fecha: string;
-  activo: boolean;
-  // Campos legacy de solo lectura para registros históricos. CENTRAL ya no los escribe.
-  turnos?: { inicio: number; fin: number }[];
-  horaInicio?: number;
-  horaFin?: number;
-  createdAt?: number;
-  createdBy?: string;
-}
-
 export interface Administrador {
   uid: string;
   dni?: string;
@@ -58,9 +43,7 @@ export interface Administrador {
 const CHOFERES_PATH = '/choferes';
 const BUSES_PATH = '/buses';
 const OPERATING_BUS_PATH = '/busOperativo';
-const ASIGNACIONES_PATH = '/asignaciones';
 const ADMINISTRADORES_PATH = '/administradores';
-const pilotDirectory = createPilotDirectoryWriter(firebaseDatabase, () => getAuth().currentUser?.uid);
 const saveMonthlySchedule = createMonthlyScheduleWriter(firebaseDatabase, () => getAuth().currentUser?.uid);
 
 export const AdminService = {
@@ -102,40 +85,30 @@ export const AdminService = {
     return unsubscribe;
   },
 
-  // 2. Crear Chofer (Auth + Realtime Database)
+  // 2. Crear perfil de conductor
   createChofer: async (chofer: Omit<Chofer, 'activo'>) => {
     const dni = normalizeDni(chofer.dni);
-    return pilotDirectory.createDriver(dni, chofer, async () => {
-      const email = `${dni}@conductor.com`;
-      // La sesión de la cuenta recién creada no reemplaza la del administrador.
-      const tempApp = initializeApp(firebaseConfig, `reg_${Date.now()}`);
-      try {
-        const tempAuth = initializeAuth(tempApp, { persistence: inMemoryPersistence });
-        connectT04TemporaryAuth(tempAuth);
-        const { user } = await createUserWithEmailAndPassword(tempAuth, email, dni);
-        await signOut(tempAuth);
-        return user.uid;
-      } catch (error) {
-        const code = (error as { code?: string }).code;
-        if (code === 'auth/email-already-in-use') {
-          throw new Error(
-            `Ya existe una cuenta de autenticación con el correo ${email} sin su nodo en la base de datos. ` +
-              'Bórrala desde la consola de Firebase (Authentication) e inténtalo de nuevo.',
-          );
-        }
-        throw new Error(
-          `Error al crear la cuenta de autenticación: ${(error as Error).message}`,
-        );
-      } finally {
-        await deleteApp(tempApp);
-      }
-    });
+    if (!isValidDni(dni)) throw new Error('El DNI debe tener exactamente 8 dígitos numéricos.');
+    const uid = getAuth().currentUser?.uid;
+    if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+    const target = ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`);
+    if ((await get(target)).exists()) throw new Error('Ya existe un conductor registrado con este DNI.');
+    if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+    await set(target, { nombre: chofer.nombre.trim(), apellidos: chofer.apellidos.trim(), activo: true, creadoEn: Date.now(), creadoPor: uid });
+    return true;
   },
 
   // 3. Toggle Activo / Inactivo
   toggleChoferStatus: async (dni: string, newStatus: boolean) => {
     try {
-      return await pilotDirectory.updateDriver(dni, { activo: newStatus });
+      if (!isValidDni(dni)) throw new Error('El DNI no es válido.');
+      const uid = getAuth().currentUser?.uid;
+      if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+      const target = ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`);
+      if (!(await get(target)).exists()) throw new Error('No existe el conductor.');
+      if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+      await update(target, { activo: newStatus });
+      return true;
     } catch (error) {
       console.error('Error actualizando estado del chofer:', error);
       return false;
@@ -172,93 +145,54 @@ export const AdminService = {
   },
 
   // 2. Crear Bus
-  createBus: (busData: Omit<Bus, 'activo'>) => pilotDirectory.createBus(busData.placa.toUpperCase().trim()),
+  createBus: async (busData: Omit<Bus, 'activo'>) => {
+    const placa = busData.placa.toUpperCase().trim();
+    if (!isPathKey(placa)) throw new Error('La placa no es válida.');
+    const uid = getAuth().currentUser?.uid;
+    if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+    if ((await get(ref(firebaseDatabase, `${BUSES_PATH}/${placa}`))).exists()) throw new Error('Ya existe un bus registrado con esta placa.');
+    if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+    await update(ref(firebaseDatabase), { [`buses/${placa}`]: { activo: true, creadoEn: Date.now(), creadoPor: uid }, [`ubicacion_buses/${placa}`]: { isActive: false } });
+    return true;
+  },
 
   // 3. Toggle Activo / Inactivo Bus
   toggleBusStatus: async (placa: string, newStatus: boolean) => {
     try {
-      return await pilotDirectory.toggleBus(placa, newStatus);
+      if (!isPathKey(placa)) throw new Error('La placa no es válida.');
+      const uid = getAuth().currentUser?.uid;
+      if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+      const target = ref(firebaseDatabase, `${BUSES_PATH}/${placa}`);
+      if (!(await get(target)).exists()) throw new Error('No existe el bus.');
+      if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+      await update(target, { activo: newStatus });
+      return true;
     } catch (error) {
       console.error('Error actualizando estado del bus:', error);
       return false;
     }
   },
 
-  // ============================
-  // GESTIÓN DE ASIGNACIONES
-  // ============================
-
-  // 1. Obtener fecha de hoy en America/Lima (YYYY-MM-DD)
-  getTodayDateString: () => getLimaDateString(),
-
-  // 2. Escuchar asignaciones de una fecha en tiempo real
-  subscribeToAsignacionesPorFecha: (
-    fecha: string,
-    onUpdate: (asignaciones: Asignacion[]) => void,
-  ) => {
-    const dbRef = ref(firebaseDatabase, ASIGNACIONES_PATH);
-
-    const unsubscribe = onValue(
-      dbRef,
-      snapshot => {
-        const data = snapshot.val();
-        if (!data) {
-          onUpdate([]);
-          return;
-        }
-
-        const parsed: Asignacion[] = [];
-        Object.keys(data).forEach(key => {
-          const item = data[key];
-          if (item.fecha === fecha && item.activo === true) {
-            parsed.push({ id: key, ...item });
-          }
-        });
-        onUpdate(parsed);
-      },
-      error => {
-        console.error('[Firebase Error - Asignaciones]:', error);
-        onUpdate([]);
-      },
-    );
-    return unsubscribe;
+  updateChofer: async (dni: string, data: { nombre: string; apellidos: string }) => {
+    if (!isValidDni(dni)) throw new Error('El DNI no es válido.');
+    const uid = getAuth().currentUser?.uid;
+    if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+    const target = ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`);
+    if (!(await get(target)).exists()) throw new Error('No existe el conductor.');
+    if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+    await update(target, { nombre: data.nombre.trim(), apellidos: data.apellidos.trim() });
+    return true;
   },
 
-  // 3. Crear Asignación
-  createAsignacion: (choferId: string, busId: string, fecha: string) => pilotDirectory.createAssignment(choferId, busId, fecha),
-
-  // 4. Cancelar Asignación (Desactivarla)
-  cancelarAsignacion: async (asignacionId: string) => {
-    try {
-      return await pilotDirectory.cancelAssignment(asignacionId);
-    } catch (error) {
-      console.error('Error cancelando asignación:', error);
-      return false;
-    }
+  deleteBus: async (placa: string) => {
+    if (!isPathKey(placa)) throw new Error('La placa no es válida.');
+    const uid = getAuth().currentUser?.uid;
+    if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+    if ((await get(ref(firebaseDatabase, OPERATING_BUS_PATH))).val() === placa) throw new Error('Selecciona otro bus operativo antes de eliminar este bus.');
+    if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+    await update(ref(firebaseDatabase), { [`buses/${placa}`]: null, [`ubicacion_buses/${placa}`]: null });
+    return true;
   },
-
-  // ============================
-  // EDICIÓN Y ELIMINACIÓN
-  // ============================
-
-  // 5. Verificar si un bus tiene asignación activa de hoy o futura
-  hasActiveOrFutureBusAssignment: async (placa: string): Promise<boolean> => {
-    const today = AdminService.getTodayDateString();
-    const snapshot = await get(ref(firebaseDatabase, ASIGNACIONES_PATH));
-    if (!snapshot.exists()) return false;
-    const data = snapshot.val() as Record<string, Asignacion>;
-    return Object.values(data).some(
-      (a: Asignacion) => a.busId === placa
-        && a.activo === true
-        && isDateOnOrAfter(a.fecha, today),
-    );
-  },
-
-  // 6. Editar conductor (nombre y apellidos)
-  updateChofer: (dni: string, data: { nombre: string; apellidos: string }) => pilotDirectory.updateDriver(dni, data),
-
-  // 7. Eliminar bus (RTDB + ubicacion_buses)
-  deleteBus: (placa: string) => pilotDirectory.deleteBus(placa),
 
   // ============================
   // GESTIÓN DE ADMINS
