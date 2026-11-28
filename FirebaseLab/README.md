@@ -221,7 +221,7 @@ solo una referencia: abrir AdminWeb normalmente no lo conecta al laboratorio.
 
 ### Entorno T04 para el directorio de CENTRAL
 
-**Histórico.** T04 usaba `t04-seed.js`, la política de transición y el directorio diario. La validación de entonces registró 7/7 pruebas de integración, 3/3 unitarias, 86/86 de regresión y 8/8 escenarios manuales. CENTRAL retiró el reconstruidor y las pruebas de proyección; `test:t04` todavía referencia un archivo eliminado y ya no es un procedimiento reproducible en esta rama. `r02` y `r03` conservan escenarios de transición con sus propias reglas; no equivalen a una suite R11.
+**Histórico.** T04 usaba `t04-seed.js`, la política de transición y el directorio diario. La validación de entonces registró 7/7 pruebas de integración, 3/3 unitarias, 86/86 de regresión  8/8 escenarios manuales. CENTRAL retiró el reconstruidor y las pruebas de proyección; El comando test:t04 fue retirado porque dependía de pruebas del modelo legado. `r02` y `r03` conservan escenarios de transición con sus propias reglas; no equivalen a una suite R11.
 
 ## Aislamiento
 
