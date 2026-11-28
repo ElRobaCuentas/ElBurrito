@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { serverTimestamp } from 'firebase/database';
 import {
-  ROOT, PROJECT_ID, DATABASE_URL, loadConfiguration, checkEmulators,
+  R01_RULES_FILE, PROJECT_ID, DATABASE_URL, loadConfiguration, checkEmulators,
 } from '../lab.js';
 
 const STUDENT_UID = 'uid-estudiante-ficticio';
@@ -35,13 +34,13 @@ const readRaw = async path => {
 before(async () => {
   const config = await loadConfiguration();
   await checkEmulators(config);
-  console.log(`Preflight I04 OK: ${PROJECT_ID}; política acumulativa de comentarios.`);
+  console.log(`Preflight I04 OK: ${PROJECT_ID}; candidata acumulativa R01.`);
   environment = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     database: {
       host: config.emulators.database.host,
       port: config.emulators.database.port,
-      rules: await readFile(path.join(ROOT, 'rules', 'i03-i04.rules.json'), 'utf8'),
+      rules: await readFile(R01_RULES_FILE, 'utf8'),
     },
   });
   await environment.withSecurityRulesDisabled(async context => {

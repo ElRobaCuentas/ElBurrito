@@ -5,7 +5,7 @@ import { Card, CardHeader } from '../../../shared/ui/Card';
 import { Field } from '../../../shared/ui/Field';
 import { Button } from '../../../shared/ui/Button';
 import { Icon } from '../../../shared/ui/Icon';
-import { StatusBadge } from '../../../shared/ui/StatusBadge';
+import { Badge, StatusBadge } from '../../../shared/ui/StatusBadge';
 import { ToggleSwitch } from '../../../shared/ui/ToggleSwitch';
 import { EmptyState } from '../../../shared/ui/Feedback';
 import { ConfirmDialog } from '../../../shared/ui/Modal';
@@ -23,6 +23,7 @@ export const BusesScreen = () => {
   const [toggleTarget, setToggleTarget] = useState<{ bus: Bus; next: boolean } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Bus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [operatingBus, setOperatingBus] = useState<string | null>(null);
 
   useEffect(() => {
     const unsubscribe = AdminService.subscribeToBuses(data => {
@@ -36,6 +37,10 @@ export const BusesScreen = () => {
     const unsubscribe = AdminService.subscribeToAdministradores(setAdmins);
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => AdminService.subscribeToOperatingBus(setOperatingBus, () => {
+    toast.error('No se pudo consultar el bus operativo.');
+  }), [toast]);
 
   const handleCreate = async () => {
     if (!placa) {
@@ -78,9 +83,8 @@ export const BusesScreen = () => {
     const bus = deleteTarget;
     setBusy(true);
     try {
-      const tieneAsignacion = await AdminService.hasActiveOrFutureBusAssignment(bus.placa);
-      if (tieneAsignacion) {
-        toast.error('Este bus tiene una asignación activa o programada. Cancélala primero.');
+      if (bus.placa === operatingBus) {
+        toast.error('Selecciona otro bus operativo antes de eliminar este bus.');
         return;
       }
       await AdminService.deleteBus(bus.placa);
@@ -90,6 +94,18 @@ export const BusesScreen = () => {
     } finally {
       setBusy(false);
       setDeleteTarget(null);
+    }
+  };
+
+  const handleSelectOperatingBus = async (busId: string) => {
+    setBusy(true);
+    try {
+      await AdminService.setOperatingBus(busId);
+      toast.success(`${busId} es el bus operativo.`);
+    } catch {
+      toast.error('No se pudo cambiar el bus operativo.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -132,6 +148,7 @@ export const BusesScreen = () => {
                 <div className="row-info">
                   <div className="row-title">
                     <span className="plate">{item.placa}</span>
+                    {item.placa === operatingBus ? <Badge tone="info">Bus operativo</Badge> : null}
                   </div>
                   {item.creadoEn ? (
                     <div className="row-sub">
@@ -141,6 +158,11 @@ export const BusesScreen = () => {
                   ) : null}
                 </div>
                 <div className="row-actions">
+                  {item.placa !== operatingBus ? (
+                    <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => handleSelectOperatingBus(item.placa)}>
+                      Usar como operativo
+                    </Button>
+                  ) : null}
                   <StatusBadge active={item.activo} />
                   <ToggleSwitch
                     checked={item.activo}
@@ -150,8 +172,9 @@ export const BusesScreen = () => {
                   <button
                     type="button"
                     className="btn btn-icon btn-icon-danger"
-                    title="Eliminar"
+                    title={item.placa === operatingBus ? 'No se puede eliminar el bus operativo' : 'Eliminar'}
                     aria-label={`Eliminar el bus ${item.placa}`}
+                    disabled={busy || item.placa === operatingBus}
                     onClick={() => setDeleteTarget(item)}
                   >
                     <Icon name="trash" size={16} />

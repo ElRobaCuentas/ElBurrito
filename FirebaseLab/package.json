@@ -9,7 +9,12 @@
     "test:integration": "node lab.js integration",
     "test:all": "node lab.js all",
     "emulators": "node lab.js emulators",
-    "b2": "node lab.js b2"
+    "b2": "node lab.js b2",
+    "t04": "node lab.js t04",
+    "r02": "node lab.js r02",
+    "test:r02": "node lab.js r02-test",
+    "r03": "node lab.js r03",
+    "test:r03": "node lab.js r03-test"
   },
   "engines": {
     "node": ">=24.12.0"

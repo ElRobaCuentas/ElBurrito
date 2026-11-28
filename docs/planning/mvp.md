@@ -28,14 +28,14 @@ El MVP de El Burrito estará terminado cuando **un conductor pueda operar un bus
 
 | Rol | Debe poder hacer | Sin necesidad de |
 |-----|------------------|------------------|
-| Conductor | Iniciar sesión, obtener su asignación automáticamente, comenzar el recorrido, enviar ubicación durante horas sin detenerse, recuperarse de pérdidas temporales de red, finalizar correctamente | Abrir Firebase Console, reiniciar la app, intervención técnica |
+| Conductor | Desbloquear el teléfono compartido, iniciar con el bus operativo, enviar ubicación durante horas, recuperarse de pérdidas temporales de red y detener al finalizar | Abrir Firebase Console, reiniciar la app, intervención técnica |
 | Estudiante | Iniciar sesión, ver el mapa, ver el bus correctamente, ver posición actualizada en tiempo real, ver estado real del servicio (en ruta/detenido/sin señal), no bloquearse durante el uso | Contactar al desarrollador, recargar datos |
-| Administrador | Crear conductores, crear buses, crear asignaciones para hoy o fechas futuras (uno o varios turnos), mantener operativo el sistema | Editar Firebase Console, escribir código |
+| Administrador | Gestionar perfiles y buses, programar el mes, seleccionar el bus operativo y consultar PULSO | Editar Firebase Console durante el uso habitual, escribir código |
 
 ### Operación durante la jornada
 
 - Se usa un único teléfono compartido entre conductores durante toda la jornada.
-- La sesión de Firebase Authentication iniciada al comienzo permanece abierta; los relevos no requieren cerrar sesión ni reiniciar la aplicación.
+- La sesión técnica de Firebase Authentication permanece abierta; el PIN desbloquea el teléfono y la selección visual del conductor es opcional. Los relevos no requieren cerrar sesión ni reiniciar la aplicación.
 - La cuenta autenticada no identifica necesariamente al conductor físico del momento.
 - No existe autenticación individual por turno ni se crean cuentas operativas adicionales.
 - El relevo no finaliza el recorrido: no es necesario detenerlo al cambiar de conductor. Solo el último conductor presiona «Detener recorrido» al terminar la jornada (ADR-026).
@@ -65,9 +65,8 @@ No se inicia una nueva tarea mientras la actual no haya finalizado completamente
 - Integrado en `main` del monorepo: Driver I07 `9faaaf9`, I08 `67fa362` e I11 `4a05e41`; User I04 `5bc3a83` e I06-B `011a4b6`; AdminWeb I08 `80a52bd` y foco de `Modal.tsx` `5e66d46`. El monorepo usa `origin/main`; consultar [incorporación](../engineering/onboarding.md#1-acceso-y-copia-de-trabajo) para acceder. Los remotos anteriores se conservan como evidencia histórica.
 - Última regresión registrada: User 124/124 pruebas en 10 suites; Driver 120/120 en 9 suites. No sustituye la prueba de jornada.
 - I06-A permanece aceptada. I09, I10 y P06 están fuera del alcance de cierre del MVP; su planificación vive en `roadmap.md` (Tareas postergadas).
-- **Riesgo vigente del piloto — W12:** desactivar un conductor no revoca su autorización de escritura RTDB. Es la semántica aceptada de elegibilidad futura (ADR-024), no una detención en caliente. La revisión antes de producción está en `roadmap.md` (Condiciones de pre-release y publicación).
+- Simplificación operativa validada en producción según el responsable; ver [estado de entrega](../engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa). La integración en `main` sigue pendiente. El riesgo legado W12 quedó sin aplicación al retirarse las cuentas individuales; desactivar un perfil no revoca la cuenta técnica.
 - B2 (`dc58daf`) está aislado fuera de `main`; su rama pertenece al repositorio anterior de AdminWeb y no forma parte del monorepo. No es requisito del MVP.
-- Deploy de AdminWeb posterior al foco `5e66d46`: no reverificado.
 - **Pendientes de cierre: T1.**
 
 ---
@@ -87,7 +86,7 @@ Estados: `Pendiente` / `En progreso` / `En revisión` / `Terminado` / `Pospuesto
 
 **Descripción**
 
-Es la validación más importante del MVP: un conductor usa la aplicación durante una jornada completa real. Se comprueba que puede iniciar sesión, recibir su bus asignado, enviar su ubicación durante horas (incluso con la pantalla apagada y el servicio siempre activo) y finalizar correctamente. También se prueban situaciones como el GPS apagado o cerrar y reabrir la aplicación. Su objetivo es demostrar que el sistema funciona de forma estable sin intervención técnica.
+Es la validación de una jornada completa real: acceso técnico y PIN, inicio con el bus operativo, seguimiento durante horas y detención al terminar. Incluye pantalla apagada, interrupciones y recuperación. La validación operativa comunicada para la simplificación no acredita por sí sola una jornada de aproximadamente ocho horas.
 
 **Información general**
 
@@ -100,13 +99,13 @@ Es la validación más importante del MVP: un conductor usa la aplicación duran
 
 **Definición de Done**
 
-- Login → asignación → tracking → stop → logout sin intervención técnica.
+- Cuenta técnica → PIN → iniciar con bus operativo → tracking → detener → bloquear sin intervención técnica.
 - **Prueba de resistencia**: tracking continuo aproximadamente **8 horas**; pantalla bloqueada la mayor parte; movimiento, paradas prolongadas, **relevos sin logout ni reinicio** y pérdida/recuperación de conectividad. Mantener alimentación USB y observar batería/temperatura. La ubicación sigue actualizándose en El Burrito, sin reinicios ni intervención técnica. Registrar APK/hash, cronología, muestras de publicación/recepción, incidencias y detención final local con `isActive:false` remoto estable. Las pruebas cortas de I07/I08 no sustituyen esta evidencia.
 - **Escenarios adicionales**: GPS apagado antes de iniciar; GPS apagado durante el tracking; cerrar y reabrir la app; recuperación del tracking; sin crashes.
 - **Ex-T3 — Permisos denegados**: POST_NOTIFICATIONS, FINE y BACKGROUND denegados individualmente; cada caso manejado sin crash.
 - **Ex-T4 — Pérdida de red en pleno tracking**: cortar la red con el recorrido activo y restaurarla; el bus reaparece en el mapa sin intervención (el heartbeat reintenta vía catch-reset).
 - **Ex-T2 — Ciclo completo de El Burrito en paralelo**: login email y Google (primera vez / recurrente / cancelado) → mapa con bus en vivo → drawer → logout; cerrar y reabrir la app (persistencia de sesión, recuperación del mapa); corte de internet con la app abierta → el bus pasa a OFFLINE/oculto por sí solo; regresión post-C4.6 (MOVIMIENTO/PARADERO) y post-rebranding (splash/logo/FAB único/maxBounds).
-- **Hallazgo C**: evaluar CERRAR SESIÓN / revocación con servicio nativo vivo.
+- **Hallazgo C**: observar los controles disponibles ante revocación técnica con servicio nativo vivo.
 - Fallos → subtareas de T1 únicamente si bloquean el MVP; de lo contrario → Post-MVP.
 
 ---
@@ -117,11 +116,11 @@ Es la validación más importante del MVP: un conductor usa la aplicación duran
 
 El MVP se considera cerrado cuando:
 
-1. [ ] Un conductor puede iniciar sesión, obtener su asignación automática y comenzar el tracking sin intervención técnica.
+1. [ ] Un conductor puede desbloquear PILOTO con PIN e iniciar el tracking con el bus operativo sin intervención técnica.
 2. [ ] El tracking se mantiene activo durante toda la jornada (pantalla apagada, app minimizada, tareas de Android).
 3. [ ] Al finalizar, el conductor detiene el servicio y el bus desaparece del mapa estudiantil.
 4. [ ] Un estudiante puede iniciar sesión (email o Google), ver el mapa y ver el bus en tiempo real con su estado (en ruta/detenido/sin señal).
-5. [ ] Un administrador puede crear conductores, buses y asignaciones para hoy o fechas futuras con uno o varios turnos desde el panel.
+5. [ ] Un administrador puede gestionar perfiles y buses, guardar la programación mensual y seleccionar el bus operativo desde el panel.
 6. [ ] El sistema se recupera de pérdidas temporales de red sin intervención.
 7. [ ] No hay secretos ni credenciales expuestas en el repositorio (verificado 22/08).
 

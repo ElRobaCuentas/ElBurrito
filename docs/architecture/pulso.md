@@ -11,9 +11,7 @@ Lo construimos para distinguir un recorrido declarado activo de un seguimiento
 que realmente sigue publicando. No sustituye el mapa de El Burrito, el productor
 GPS de PILOTO ni una herramienta de diagnóstico integral del teléfono.
 
-**Estado del MVP:** implementado, desplegado y validado operativamente el
-**18/11/2026** para `AHK-459`. La evidencia y sus límites están en §9. Este cierre
-no acredita el cierre del MVP general de El Burrito, definido en `../planning/mvp.md`.
+**Estado vigente:** monitor por servicio, publicado y validado en producción según el responsable (ver [estado de entrega](../engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa)). La validación del modelo anterior sobre `AHK-459`, vehículo de prueba ya retirado, queda en §8–9 como evidencia histórica. Esto no acredita el cierre del MVP general.
 
 Esta es la referencia de funcionamiento, alcance y validación. La integración
 general vive en [ARCHITECTURE §3.2](overview.md#32-pulso-monitor-de-seguimiento),
@@ -22,8 +20,7 @@ y la planificación posterior en [ROADMAP](../planning/roadmap.md#21-evolución-
 
 ## 2. Alcance del MVP
 
-- Supervisa un bus configurado, actualmente `AHK-459`, leyendo su nodo
-  `/ubicacion_buses/{busId}` de Firebase RTDB.
+- Lee una vez por ciclo la raíz `/ubicacion_buses` de Firebase RTDB. Evalúa placas declaradas activas, bajo vigilancia previa o con incidentes abiertos; no usa `BUS_ID` ni consulta `/busOperativo`.
 - Observa declaración de actividad, antigüedad de publicación y accesibilidad de
   la fuente; conserva estado, comprobaciones e incidentes en Cloudflare D1.
 - Expone los registros mediante una API administrativa y la pantalla `/pulso`.
@@ -53,11 +50,13 @@ autenticada no identifica necesariamente al conductor físico del momento.
 | Problema persistente | Actualiza el mismo incidente abierto; no crea uno por cada minuto. |
 | Recuperación | La primera publicación reciente inicia confirmación; una segunda válida y con timestamp mayor confirma y cierra el incidente. |
 | Detención normal | Al observar `isActive:false`, desactiva la vigilancia del recorrido, limpia su inicio y cierra seguimiento interrumpido por inactividad, sin inventar recuperación. |
-| Fuera del recorrido | El cron continúa comprobando y guardando resultados, pero no abre nuevos incidentes mientras la vigilancia registrada esté inactiva. |
+| Fuera del recorrido | El cron registra el resultado del servicio aun sin placas candidatas. Un bus inactivo sin pendientes no se vuelve a evaluar hasta ser candidato. |
 
 Ausencia de nodo, declaración inválida o fuente inaccesible no equivalen a
 DETENER: conservan la última vigilancia conocida. Si todavía no se observó
 actividad, una fuente inaccesible no abre un incidente de recorrido.
+
+Una raíz `null` es una lectura válida sin placas publicadas; no equivale a `false` para un bus. Una raíz con formato inválido se registra como `invalid` y no modifica la memoria por placa. Los nodos inválidos se señalan por placa; no se interpretan como detenciones.
 
 El inicio observado persiste durante interrupciones, recuperación, falta de
 acceso a Firebase y reinicios del Worker con la misma memoria compatible. Un
@@ -107,9 +106,7 @@ no disponible. No expone coordenadas, perfiles, SQL ni credenciales.
 `/evaluate` es exclusivamente local, limitado a loopback y cabecera
 `X-Pulso-Local: 1`; no es una forma de forzar comprobaciones en producción.
 
-La API devuelve `no-data` u `observed`, con `observedState`, `lastCheck`,
-`activeIncidents` y `recentIncidents`. Lee estado, observación enlazada por
-`last_check_id` e incidentes en un mismo batch de `SELECT`. Los códigos de error
+La API devuelve `service` (última revisión agregada o `null`), `buses` (cada placa con `observedState`, `lastCheck` e incidentes) y `activeIncidents`/`recentIncidents` agregados. Un mismo batch de `SELECT` lee la revisión, los estados, las observaciones enlazadas por `last_check_id` y los incidentes. Los códigos de error
 principales son `authentication-required`/`invalid-token` (401), `access-denied`
 (403) y `authorization-not-configured`/`authorization-unavailable`/
 `read-not-configured`/`read-failed` (503). No confundir autorización inaccesible
@@ -146,7 +143,7 @@ prueba de que la detención haya fallado.
 | Tipo | Apertura | Cierre |
 |------|----------|--------|
 | `tracking-interrupted` — Seguimiento interrumpido | Vigilancia activa y clasificación `active-publication-stale`. | `publications-recovered` al confirmar recuperación, o `tracking-inactive` al observar `false`. |
-| `source-unavailable` — Fuente inaccesible | Vigilancia activa y fallo de lectura: red, timeout, HTTP denegado/fallido o respuesta no utilizable. | `source-accessible` al volver a poder leer, incluso si falta el nodo o la publicación sigue antigua. |
+| `source-unavailable` — Fuente inaccesible | Vigilancia activa y fuente `unavailable` (p. ej., error de red, timeout o HTTP denegado). Una raíz `invalid` no actualiza incidentes por placa. | `source-accessible` al recuperar una lectura válida de la fuente, aunque falte el nodo de la placa o siga antigua su publicación. |
 
 - **Umbral:** antigüedad estrictamente mayor a `180000` ms. A los tres minutos
   exactos no se abre interrupción; la detección ocurre en una comprobación posterior.
@@ -169,6 +166,7 @@ prueba de que la detención haya fallado.
 | `tracking_state` | Snapshot por fuente y bus: revisión, última comprobación, clasificación, configuración, memoria del evaluador, vigilancia e inicio observado. Conserva las últimas coordenadas necesarias para comparar, no un trayecto histórico. |
 | `tracking_observations` | Resumen sanitizado de cada comprobación aceptada, declaración, timestamp de publicación y resultado. No almacena un historial de coordenadas precisas. Se podan filas de más de siete días al guardar nuevas comprobaciones, preservando la observación actual. |
 | `tracking_incidents` | Identidad, tipo, apertura, última observación, contador, cierre, motivo y duración observada. Sin poda automática implementada. |
+| `service_checks` | Última revisión de cada fuente: `evaluated_at`, estado `ok`/`unavailable`/`invalid` y placas activas e inválidas. Se guarda aparte del batch por bus, incluso sin candidatos. |
 
 La clave combina modo/origen/namespace de la fuente y bus. La memoria conserva
 interrupciones y recuperación entre ejecuciones sin depender de variables del
@@ -186,6 +184,7 @@ ni producir actualizaciones parciales (`memory-conflict`).
 | `0001_tracking_memory.sql` | Crea snapshot, historial, claves e índice de retención. |
 | `0002_tracking_incidents.sql` | Agrega vigilancia conservando la última declaración conocida y crea incidentes e índice único parcial; no fabrica incidentes históricos. |
 | `0003_tracking_observed_start.sql` | Agrega `observed_trip_started_at` nullable, entero positivo y no posterior a `evaluated_at`; no reconstruye inicios anteriores. |
+| `0004_service_checks.sql` | Agrega la revisión agregada por fuente, sin placa sintética. |
 
 El inicio se guarda fuera de `prior_state_json`, sin cambiar el evaluador ni su
 versión de memoria. Se asigna a `evaluated_at` al iniciar un período observado,
@@ -193,16 +192,14 @@ se conserva mientras la vigilancia siga activa y se limpia al observar `false`.
 Un período ya activo sin inicio confiable sigue con `null` hasta que termine;
 no se fecha desde una migración o un despliegue.
 
-La API lo expone como `observedState.observedTripStartedAt`; el cliente tolera
-su ausencia durante una transición desde la API anterior. La duración del
+La API lo expone por placa como `buses[].observedState.observedTripStartedAt`. La duración del
 recorrido se calcula en CENTRAL, en minutos enteros u horas y minutos. No hay
 contador persistente por segundo, tabla de recorridos ni duración final de cada
 recorrido archivada por esta mejora.
 
 ## 7. Interfaz de CENTRAL
 
-`/pulso` agrupa la lectura en tres bloques —«Estado del recorrido», «Estado de
-PULSO» e «Incidentes»— y un aviso superior cuando la comprobación es antigua.
+`/pulso` muestra «Estado de PULSO», «Incidentes» y tarjetas de recorrido únicamente para placas activas, bajo vigilancia o con incidentes abiertos. Ocultar una tarjeta no filtra el historial. Con una lectura válida y sin tarjetas pendientes, aparece «Sin recorridos activos». Si más de una placa declara `isActive:true`, aparece «Anomalía: más de un bus marcado como activo», sin inferir que existan dos recorridos reales.
 Todas las fechas se presentan en `America/Lima`. Los indicadores describen los
 registros consultados; no certifican la situación actual del bus, del monitor ni
 de la red.
@@ -225,13 +222,13 @@ y la clasificación no es de inactividad, el inicio y el tiempo de recorrido.
 Con vigilancia inactiva o clasificación de inactividad, el bloque omite inicio y
 duración en lugar de mostrar «No aplica». Con vigilancia activa y sin inicio
 confiable muestra «Inicio no determinado» y omite la duración. Si los datos están
-vencidos o la consulta falló, el bloque pasa a tono de advertencia y antepone
+vencidos, la raíz es inválida o la consulta falló, el bloque pasa a tono de advertencia y antepone
 «Último estado: » con la aclaración «Según la última revisión guardada; falta
 confirmar la situación actual».
 
 **Inicio y duración:** con datos recientes y fuente/declaración activas
 confirmadas, el reloj del servidor ancla la estimación y el tiempo local la hace
-avanzar. Si los datos envejecen, falla la consulta, la fuente no está `ok` o la
+avanzar. Si los datos envejecen, falla la consulta, la raíz es inválida, la fuente de la placa no está `ok` o la
 declaración es desconocida, se limita a la última comprobación guardada con la
 etiqueta «(hasta la última comprobación guardada)».
 
@@ -243,10 +240,10 @@ Firebase.
 
 | Indicador | Qué representa |
 |-----------|----------------|
-| Encabezado | «Revisión reciente», «Sin revisión reciente», «Última revisión guardada», «Revisión sin datos del bus» o «Revisión con fallo de conexión». |
+| Encabezado | «Revisión reciente», «Sin revisión reciente», «Última revisión guardada», «Revisión con datos inválidos», «Revisión con fallo de conexión» o «Sin comprobación de servicio». |
 | Última revisión | `evaluatedAt`: cuándo PULSO evaluó el dato guardado. |
 | Hace cuánto | Tiempo desde esa revisión, no desde la última publicación del teléfono. |
-| Conexión con Firebase | «Consulta completada», «Consulta completada, sin datos del bus» o «No se pudo consultar», según el resultado de esa revisión. |
+| Conexión con Firebase | «Consulta completada», «Respuesta inválida de Firebase» o «No se pudo consultar», según el resultado. En fallo o raíz inválida, los recorridos activos quedan «Sin confirmar». |
 
 El encabezado prioriza la antigüedad: una revisión vencida muestra «Sin revisión
 reciente» aunque su fuente haya sido accesible. Con datos vencidos o consulta
@@ -263,12 +260,12 @@ número de incidentes activos en una insignia.
 - **Historial reciente:** los últimos 20 incidentes, abiertos y cerrados, del
   más reciente al más antiguo. No es la totalidad de D1 y puede incluir un
   incidente que también aparezca como activo.
-- Cada incidente muestra tipo, estado «Abierto»/«Cerrado», inicio, última
+- Cada incidente muestra placa, tipo, estado «Abierto»/«Cerrado», inicio, última
   observación y cierre; al estar cerrado agrega la duración registrada y el
   resultado (§5). Abierto, indica «Sin cierre registrado».
 
 Sin incidentes guardados, el historial lo dice explícitamente y aclara que las
-revisiones del bus sí están guardadas.
+revisiones del servicio sí están guardadas.
 
 ### Actualización, antigüedad y errores
 
@@ -292,9 +289,9 @@ situación actual.
 
 ### Configuración y control
 
-La configuración versionada está en `monitor/worker/wrangler.jsonc`, entorno
+La configuración versionada está en `AdminWeb/monitor/worker/wrangler.jsonc`, entorno
 `production`: Worker `pulso-monitor`, binding `PULSO_DB` a
-`pulso-memory-production`, bus `AHK-459`, modo `cloudflare`, memoria `d1` y fuente
+`pulso-memory-production`, modo `cloudflare`, memoria `d1` y fuente
 `operative-public`. Cron `* * * * *`, `PULSO_SCHEDULE_ENABLED="true"`, umbral
 `180000` ms, recuperación `2`, tolerancia futura `5000` ms y timeout HTTP
 `5000` ms. Previews deshabilitadas. Una configuración remota incompleta falla
@@ -320,7 +317,7 @@ envejecerá. No se limpia D1 ni se simula DETENER. El procedimiento de cambio,
 publicación y verificación pertenece al
 [README de mantenimiento](../../AdminWeb/README.md#mantenimiento-de-la-vigilancia).
 
-### Evidencia de publicación conservada
+### Evidencia histórica de publicación (modelo anterior)
 
 La integración administrativa inicial del 15/11/2026 mostró correctamente
 «Sin registros de PULSO» con D1 vacía. Ese resultado fue previo a activar la
@@ -347,7 +344,7 @@ alternar versiones. No se elimina la columna ni el historial para revertir UI.
 
 ## 9. Validación operativa del MVP
 
-**Fecha:** 18/11/2026. **Bus:** `AHK-459`. **Zona:** `America/Lima` (Perú).
+**Evidencia histórica previa al monitor por servicio.** Fecha: 18/11/2026. Bus de prueba: `AHK-459`. Zona: `America/Lima` (Perú).
 Pruebas con Motorola, BurritoDriverApp, Firebase de producción, Cloudflare y
 Central. Fuente: registro operativo aportado por el responsable del proyecto.
 
@@ -410,6 +407,7 @@ horas ni una medición independiente del intervalo exacto de refresco en producc
   y no garantiza detectar fallos del propio Worker sin supervisión externa.
 - El muestreo periódico introduce demora entre un hecho y su observación; no es
   telemetría continua ni una alarma instantánea.
+- La lectura de la raíz tiene un límite de 16 KiB; si se supera, se registra como fuente inaccesible, no como lista vacía.
 - Sin observar un `false` entre períodos puede unir recorridos diferentes.
   El inicio observado no es necesariamente el instante exacto de INICIAR.
 - La duración observada incluye cortes de conexión y no se conserva como un
@@ -425,8 +423,7 @@ Son límites de diseño y observabilidad, no fallos encontrados en las ocho prue
 
 No están conectadas la identidad inequívoca de recorrido/fix ni evidencia
 independiente de detención; tampoco hay supervisión externa del monitor,
-diagnóstico integral de aplicaciones, gestión multi-bus en CENTRAL ni
-notificaciones externas. Las últimas permanecen pospuestas.
+diagnóstico integral de aplicaciones ni notificaciones externas. Telegram y Healthchecks no están implementados; permanecen como posibilidades futuras. La detección de varias placas en el snapshot no es gestión de flota ni autoriza recorridos adicionales.
 
 Más telemetría podría separar mejor publicación y medición; supervisión externa
 podría cubrir el fallo del monitor. Ambas requieren diseño, alcance y validación

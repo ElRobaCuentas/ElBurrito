@@ -4,14 +4,14 @@ import {
   signOut,
 } from 'firebase/auth';
 import {
-  get, onValue, push, ref, remove, set, update,
+  get, onValue, ref, remove, set, update,
 } from 'firebase/database';
 import {
-  firebaseConfig, firebaseDatabase,
+  connectT04TemporaryAuth, firebaseConfig, firebaseDatabase,
 } from '../../../shared/config/firebase';
-import { getLimaDateString, isDateOnOrAfter, isValidDateString } from '../../../shared/utils/date';
 import { isValidDni, normalizeDni } from '../../../shared/utils/dni';
-import { sortTurnos, validateTurnos, type Turno } from '../utils/turno';
+import { createMonthlyScheduleWriter } from './monthlySchedule';
+import { isPathKey } from './pilotDirectory';
 
 export interface Chofer {
   dni: string;
@@ -30,19 +30,6 @@ export interface Bus {
   creadoPor?: string | null;
 }
 
-export interface Asignacion {
-  id: string;
-  choferId: string;
-  busId: string;
-  fecha: string;
-  activo: boolean;
-  turnos?: Turno[];
-  horaInicio?: number;
-  horaFin?: number;
-  createdAt?: number;
-  createdBy?: string;
-}
-
 export interface Administrador {
   uid: string;
   dni?: string;
@@ -55,11 +42,20 @@ export interface Administrador {
 
 const CHOFERES_PATH = '/choferes';
 const BUSES_PATH = '/buses';
-const ASIGNACIONES_PATH = '/asignaciones';
-const CHOFERES_UIDS_PATH = '/choferes_uids';
+const OPERATING_BUS_PATH = '/busOperativo';
 const ADMINISTRADORES_PATH = '/administradores';
+const saveMonthlySchedule = createMonthlyScheduleWriter(firebaseDatabase, () => getAuth().currentUser?.uid);
 
 export const AdminService = {
+  saveMonthlySchedule,
+
+  subscribeToOperatingBus: (onUpdate: (busId: string | null) => void, onError: () => void) =>
+    onValue(ref(firebaseDatabase, OPERATING_BUS_PATH), snapshot => {
+      const value: unknown = snapshot.val();
+      onUpdate(typeof value === 'string' ? value : null);
+    }, onError),
+
+  setOperatingBus: (busId: string) => set(ref(firebaseDatabase, OPERATING_BUS_PATH), busId),
   // ============================
   // GESTIÓN DE CHOFERES
   // ============================
@@ -89,71 +85,29 @@ export const AdminService = {
     return unsubscribe;
   },
 
-  // 2. Crear Chofer (Auth + Realtime Database)
+  // 2. Crear perfil de conductor
   createChofer: async (chofer: Omit<Chofer, 'activo'>) => {
     const dni = normalizeDni(chofer.dni);
-    if (!isValidDni(dni)) {
-      throw new Error('El DNI debe tener exactamente 8 dígitos numéricos.');
-    }
-
-    const choferRef = ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`);
-
-    const snapshot = await get(choferRef);
-    if (snapshot.exists()) {
-      throw new Error('Ya existe un conductor registrado con este DNI.');
-    }
-
-    const email = `${dni}@conductor.com`;
-    const password = dni;
-
-    // App temporal con auth en memoria (no toca localStorage del admin)
-    const tempApp = initializeApp(firebaseConfig, `reg_${Date.now()}`);
-    const tempAuth = initializeAuth(tempApp, { persistence: inMemoryPersistence });
-
-    try {
-      let credential;
-      try {
-        credential = await createUserWithEmailAndPassword(tempAuth, email, password);
-      } catch (error) {
-        const code = (error as { code?: string }).code;
-        if (code === 'auth/email-already-in-use') {
-          throw new Error(
-            `Ya existe una cuenta de autenticación con el correo ${email} sin su nodo en la base de datos. ` +
-              'Bórrala desde la consola de Firebase (Authentication) e inténtalo de nuevo.',
-          );
-        }
-        throw new Error(
-          `Error al crear la cuenta de autenticación: ${(error as Error).message}`,
-        );
-      }
-      await signOut(tempAuth);
-      await deleteApp(tempApp);
-
-      await set(choferRef, {
-        nombre: chofer.nombre.trim(),
-        apellidos: chofer.apellidos.trim(),
-        activo: true,
-        uid: credential.user.uid,
-        creadoEn: Date.now(),
-        creadoPor: getAuth().currentUser?.uid ?? null,
-      });
-      // Vinculo uid -> dni para la autorizacion RTDB de /ubicacion_buses (ADR-023)
-      await set(
-        ref(firebaseDatabase, `${CHOFERES_UIDS_PATH}/${credential.user.uid}`),
-        dni,
-      );
-      return true;
-    } catch (error) {
-      throw new Error(`Error de autenticación: ${(error as Error).message}`);
-    }
+    if (!isValidDni(dni)) throw new Error('El DNI debe tener exactamente 8 dígitos numéricos.');
+    const uid = getAuth().currentUser?.uid;
+    if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+    const target = ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`);
+    if ((await get(target)).exists()) throw new Error('Ya existe un conductor registrado con este DNI.');
+    if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+    await set(target, { nombre: chofer.nombre.trim(), apellidos: chofer.apellidos.trim(), activo: true, creadoEn: Date.now(), creadoPor: uid });
+    return true;
   },
 
   // 3. Toggle Activo / Inactivo
   toggleChoferStatus: async (dni: string, newStatus: boolean) => {
     try {
-      await update(ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`), {
-        activo: newStatus,
-      });
+      if (!isValidDni(dni)) throw new Error('El DNI no es válido.');
+      const uid = getAuth().currentUser?.uid;
+      if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+      const target = ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`);
+      if (!(await get(target)).exists()) throw new Error('No existe el conductor.');
+      if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+      await update(target, { activo: newStatus });
       return true;
     } catch (error) {
       console.error('Error actualizando estado del chofer:', error);
@@ -192,34 +146,26 @@ export const AdminService = {
 
   // 2. Crear Bus
   createBus: async (busData: Omit<Bus, 'activo'>) => {
-    const placaKey = busData.placa.toUpperCase().trim();
-    const busRef = ref(firebaseDatabase, `${BUSES_PATH}/${placaKey}`);
-    const ubicacionRef = ref(firebaseDatabase, `/ubicacion_buses/${placaKey}`);
-
-    const snapshot = await get(busRef);
-    if (snapshot.exists()) {
-      throw new Error('Ya existe un bus registrado con esta placa.');
-    }
-
-    await set(busRef, {
-      activo: true,
-      creadoEn: Date.now(),
-      creadoPor: getAuth().currentUser?.uid ?? null,
-    });
-
-    await set(ubicacionRef, {
-      isActive: false,
-    });
-
+    const placa = busData.placa.toUpperCase().trim();
+    if (!isPathKey(placa)) throw new Error('La placa no es válida.');
+    const uid = getAuth().currentUser?.uid;
+    if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+    if ((await get(ref(firebaseDatabase, `${BUSES_PATH}/${placa}`))).exists()) throw new Error('Ya existe un bus registrado con esta placa.');
+    if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+    await update(ref(firebaseDatabase), { [`buses/${placa}`]: { activo: true, creadoEn: Date.now(), creadoPor: uid }, [`ubicacion_buses/${placa}`]: { isActive: false } });
     return true;
   },
 
   // 3. Toggle Activo / Inactivo Bus
   toggleBusStatus: async (placa: string, newStatus: boolean) => {
     try {
-      await update(ref(firebaseDatabase, `${BUSES_PATH}/${placa}`), {
-        activo: newStatus,
-      });
+      if (!isPathKey(placa)) throw new Error('La placa no es válida.');
+      const uid = getAuth().currentUser?.uid;
+      if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+      const target = ref(firebaseDatabase, `${BUSES_PATH}/${placa}`);
+      if (!(await get(target)).exists()) throw new Error('No existe el bus.');
+      if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+      await update(target, { activo: newStatus });
       return true;
     } catch (error) {
       console.error('Error actualizando estado del bus:', error);
@@ -227,170 +173,24 @@ export const AdminService = {
     }
   },
 
-  // ============================
-  // GESTIÓN DE ASIGNACIONES
-  // ============================
-
-  // 1. Obtener fecha de hoy en America/Lima (YYYY-MM-DD)
-  getTodayDateString: () => getLimaDateString(),
-
-  // 2. Escuchar asignaciones de una fecha en tiempo real
-  subscribeToAsignacionesPorFecha: (
-    fecha: string,
-    onUpdate: (asignaciones: Asignacion[]) => void,
-  ) => {
-    const dbRef = ref(firebaseDatabase, ASIGNACIONES_PATH);
-
-    const unsubscribe = onValue(
-      dbRef,
-      snapshot => {
-        const data = snapshot.val();
-        if (!data) {
-          onUpdate([]);
-          return;
-        }
-
-        const parsed: Asignacion[] = [];
-        Object.keys(data).forEach(key => {
-          const item = data[key];
-          if (item.fecha === fecha && item.activo === true) {
-            parsed.push({ id: key, ...item });
-          }
-        });
-        onUpdate(parsed);
-      },
-      error => {
-        console.error('[Firebase Error - Asignaciones]:', error);
-        onUpdate([]);
-      },
-    );
-    return unsubscribe;
-  },
-
-  // 3. Crear Asignación
-  createAsignacion: async (
-    choferId: string,
-    busId: string,
-    fecha: string,
-    turnos: Turno[],
-  ) => {
-    const fechaNormalizada = fecha.trim();
-    if (!isValidDateString(fechaNormalizada)) {
-      throw new Error('La fecha de la asignación no es válida.');
-    }
-
-    const today = AdminService.getTodayDateString();
-    if (!isDateOnOrAfter(fechaNormalizada, today)) {
-      throw new Error('No se pueden crear asignaciones para fechas anteriores a hoy.');
-    }
-
-    const errorTurnos = validateTurnos(turnos);
-    if (errorTurnos) throw new Error(errorTurnos);
-
-    const turnosOrdenados = sortTurnos(turnos);
-    const primerTurno = turnosOrdenados[0];
-
-    const dbRef = ref(firebaseDatabase, ASIGNACIONES_PATH);
-
-    const snapshot = await get(dbRef);
-    if (snapshot.exists()) {
-      const data = snapshot.val() as Record<string, Asignacion>;
-      const yaAsignadoChofer = Object.values(data).some(
-        a => a.choferId === choferId
-          && a.fecha === fechaNormalizada
-          && a.activo === true,
-      );
-      if (yaAsignadoChofer) {
-        throw new Error('El conductor ya tiene un bus asignado para esa fecha.');
-      }
-    }
-
-    const adminUid = getAuth().currentUser?.uid;
-    if (!adminUid) throw new Error('No hay administrador autenticado.');
-
-    const newRef = push(dbRef);
-    await set(newRef, {
-      choferId,
-      busId,
-      fecha: fechaNormalizada,
-      activo: true,
-      turnos: turnosOrdenados,
-      horaInicio: primerTurno.inicio,
-      horaFin: primerTurno.fin,
-      createdAt: Date.now(),
-      createdBy: adminUid,
-    });
-    return true;
-  },
-
-  // 4. Cancelar Asignación (Desactivarla)
-  cancelarAsignacion: async (asignacionId: string) => {
-    try {
-      await update(ref(firebaseDatabase, `${ASIGNACIONES_PATH}/${asignacionId}`), {
-        activo: false,
-      });
-      return true;
-    } catch (error) {
-      console.error('Error cancelando asignación:', error);
-      return false;
-    }
-  },
-
-  // 4.1 Actualizar turnos de una asignación existente
-  updateTurnos: async (asignacionId: string, turnos: Turno[]) => {
-    const errorTurnos = validateTurnos(turnos);
-    if (errorTurnos) throw new Error(errorTurnos);
-
-    const turnosOrdenados = sortTurnos(turnos);
-    const primerTurno = turnosOrdenados[0];
-
-    const asignacionRef = ref(firebaseDatabase, `${ASIGNACIONES_PATH}/${asignacionId}`);
-    const snapshot = await get(asignacionRef);
-    if (!snapshot.exists()) throw new Error('La asignación ya no existe.');
-
-    const asignacion = snapshot.val() as { activo?: boolean };
-    if (asignacion.activo !== true) {
-      throw new Error('La asignación ya no está activa.');
-    }
-
-    await update(asignacionRef, {
-      turnos: turnosOrdenados,
-      horaInicio: primerTurno.inicio,
-      horaFin: primerTurno.fin,
-    });
-    return true;
-  },
-
-  // ============================
-  // EDICIÓN Y ELIMINACIÓN
-  // ============================
-
-  // 5. Verificar si un bus tiene asignación activa de hoy o futura
-  hasActiveOrFutureBusAssignment: async (placa: string): Promise<boolean> => {
-    const today = AdminService.getTodayDateString();
-    const snapshot = await get(ref(firebaseDatabase, ASIGNACIONES_PATH));
-    if (!snapshot.exists()) return false;
-    const data = snapshot.val() as Record<string, Asignacion>;
-    return Object.values(data).some(
-      (a: Asignacion) => a.busId === placa
-        && a.activo === true
-        && isDateOnOrAfter(a.fecha, today),
-    );
-  },
-
-  // 6. Editar conductor (nombre y apellidos)
   updateChofer: async (dni: string, data: { nombre: string; apellidos: string }) => {
-    await update(ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`), {
-      nombre: data.nombre.trim(),
-      apellidos: data.apellidos.trim(),
-    });
+    if (!isValidDni(dni)) throw new Error('El DNI no es válido.');
+    const uid = getAuth().currentUser?.uid;
+    if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+    const target = ref(firebaseDatabase, `${CHOFERES_PATH}/${dni}`);
+    if (!(await get(target)).exists()) throw new Error('No existe el conductor.');
+    if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+    await update(target, { nombre: data.nombre.trim(), apellidos: data.apellidos.trim() });
     return true;
   },
 
-  // 7. Eliminar bus (RTDB + ubicacion_buses)
   deleteBus: async (placa: string) => {
-    await remove(ref(firebaseDatabase, `${BUSES_PATH}/${placa}`));
-    await remove(ref(firebaseDatabase, `/ubicacion_buses/${placa}`));
+    if (!isPathKey(placa)) throw new Error('La placa no es válida.');
+    const uid = getAuth().currentUser?.uid;
+    if (!uid) throw new Error('No hay una sesión administrativa vigente.');
+    if ((await get(ref(firebaseDatabase, OPERATING_BUS_PATH))).val() === placa) throw new Error('Selecciona otro bus operativo antes de eliminar este bus.');
+    if (getAuth().currentUser?.uid !== uid) throw new Error('No hay una sesión administrativa vigente.');
+    await update(ref(firebaseDatabase), { [`buses/${placa}`]: null, [`ubicacion_buses/${placa}`]: null });
     return true;
   },
 
@@ -426,6 +226,7 @@ export const AdminService = {
     // Bloque 1: crear la cuenta Auth (app temporal)
     let credential;
     try {
+      connectT04TemporaryAuth(tempAuth);
       credential = await createUserWithEmailAndPassword(tempAuth, email, password);
       await signOut(tempAuth);
       await deleteApp(tempApp);

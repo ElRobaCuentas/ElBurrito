@@ -1,16 +1,10 @@
 # FirebaseLab — control local de permisos
 
 Laboratorio local de permisos del Ecosistema El Burrito. Forma parte del
-monorepo, pero no está conectado en ejecución a El Burrito, PILOTO ni CENTRAL.
+monorepo; CENTRAL puede conectarse explícitamente a sus emuladores en el modo
+local `t04-local`. PILOTO puede usar la variante Android de laboratorio con `-PpilotLab=true`; El Burrito no usa este perfil. Las builds operativas no se conectan a estos emuladores.
 
-**Las reglas son locales y no están publicadas.** `database.rules.json` es la
-política ficticia de control. `rules/i03-choferes.rules.json` conserva la
-candidata histórica de conductores. `rules/i03-choferes-asignaciones.rules.json`
-conserva la candidata acumulativa I03. `rules/i03-i04.rules.json` es la
-candidata acumulativa vigente: conductores, asignaciones y comentarios.
-Reproduce las reglas de referencia del usuario y modifica únicamente los nodos
-indicados. Ninguna es una verificación de lo desplegado en Firebase Console.
-Nunca ejecutar `deploy` ni copiarlas a producción sin autorización.
+**R11 es la referencia operativa**, publicada según el responsable. El laboratorio conserva su copia versionada y las políticas anteriores. Sus runners históricos no consultan producción ni verifican R11. Los escenarios siguientes describen los contratos de sus fixtures; no son procedimientos de migración ni de despliegue.
 
 ## Archivos de reglas
 
@@ -19,20 +13,24 @@ Nunca ejecutar `deploy` ni copiarlas a producción sin autorización.
 | `database.rules.json` | Política ficticia de control para las seis pruebas originales. |
 | `rules/i03-choferes.rules.json` | Candidata histórica I03 de conductores; se conserva intacta y no se usa en la regresión actual. |
 | `rules/i03-choferes-asignaciones.rules.json` | Candidata acumulativa I03: conductores + asignaciones; se conserva intacta. |
-| `rules/i03-i04.rules.json` | Candidata acumulativa vigente I03 + I04: conductores, asignaciones y comentarios. Es la política usada por las suites I03/I04; la suite de control conserva su política ficticia. |
+| `rules/i03-i04.rules.json` | Candidata acumulativa histórica I03 + I04: conductores, asignaciones y comentarios. Se conserva intacta; solo la usa el escenario interactivo B2. |
+| `rules/i03-i04-t03-piloto.rules.json` | Política histórica T03: vínculo por placa y directorio diario. |
+| `rules/i03-i04-t03-r01-piloto.rules.json` | Política histórica R01: programación mensual en transición. |
+| `rules/i03-i04-t03-r01-r03-piloto.rules.json` | Política histórica R03: autorización del dispositivo independiente de placa, con transición legada. |
+| [`rules/i03-i04-t03-r01-r03-r11-piloto.rules.json`](rules/i03-i04-t03-r01-r03-r11-piloto.rules.json) | R11: contrato vigente sin permisos del modelo legado. Ver [esquema](../docs/architecture/firebase-schema.md). `lab.js` aún no tiene un modo propio para R11. |
 
-En la candidata acumulativa vigente, `/choferes` conserva la regla aprobada
+En la política histórica T03, `/choferes` conserva la regla de ese modelo
 (administrador lee el catálogo; conductor lee su perfil mediante
-`/choferes_uids/{auth.uid} === $dni`). En `/asignaciones` conserva la
-restricción I03:
+`root.child('choferes_uids').child(auth.uid).val() === $dni`), con una exclusión
+adicional: un UID que existe en `/pilotos` no usa la rama legada. En
+`/asignaciones` conserva la restricción I03 con la misma exclusión:
 
 ```json
-".read": "auth != null && (root.child('administradores').child(auth.uid).exists() || (root.child('choferes_uids').child(auth.uid).isString() && query.orderByChild === 'choferId' && query.equalTo === root.child('choferes_uids').child(auth.uid).val()))"
+".read": "auth != null && (root.child('administradores').child(auth.uid).exists() || (!root.child('pilotos').child(auth.uid).exists() && root.child('choferes_uids').child(auth.uid).isString() && query.orderByChild === 'choferId' && query.equalTo === root.child('choferes_uids').child(auth.uid).val()))"
 ```
 
-El administrador conserva lectura completa. Un conductor solo obtiene la
-consulta `orderByChild('choferId').equalTo(suDni)`. `.write` y `.indexOn` no
-cambiaron; tampoco `/ubicacion_buses`.
+El administrador conserva lectura completa. Un conductor legado solo obtiene la
+consulta `orderByChild('choferId').equalTo(suDni)`. `.indexOn` no cambió.
 
 `/comentarios` deja de aceptar cualquier escritura autenticada. Conserva
 `.read: false` y `.write: false` en el padre; la creación solo se permite en un
@@ -41,6 +39,43 @@ hijo nuevo (`$comentarioId`) cuando `auth != null`, `!data.exists()` y
 ser un entero de 1 a 5. `mensaje` vacío es válido y los demás campos actuales
 (`username`, `avatar`, `email`, `timestamp`) son opcionales con tipo validado.
 No se permiten sobrescrituras, modificaciones, eliminaciones ni lecturas.
+
+## Candidata de PILOTO (T03)
+
+**Antecedente histórico.** No aplicar sus prerrequisitos al modelo vigente.
+
+`rules/i03-i04-t03-piloto.rules.json` agrega el contrato de reglas del modelo
+aprobado en ADR-032. La implementación de cliente no forma parte de esta
+candidata.
+
+- `/pilotos/{uid}` solo se lee con `auth.uid === $uid`, cuando el vínculo tiene
+  un `busId` string no vacío y ese bus publica `modo: "tecnico"` con el mismo
+  `uid`. No hay `.write` de cliente: el nodo se aprovisiona manualmente.
+- `/buses/{busId}/publicacionPiloto` exige `modo` explícito (`legado` o
+  `tecnico`). `tecnico` admite y usa `uid`; `legado` no admite `uid`. Cualquier
+  otro campo se rechaza.
+- En `/ubicacion_buses`, la lectura sigue siendo pública y el administrador
+  conserva la escritura del padre. La escritura legada dejó de estar en el
+  padre: ahora se evalúa por placa en `$busId`. Un conductor indexado solo
+  puede escribir una placa con `modo: "legado"` y sin `uid`, y su UID no debe
+  existir en `/pilotos`. Una cuenta técnica solo puede escribir la placa cuyo
+  `publicacionPiloto.uid` coincide con su `auth.uid` y cuyo
+  `/pilotos/{uid}/busId` apunta a esa misma placa.
+- `/directorioPiloto` es de lectura y escritura administrativa. La cuenta
+  técnica solo puede leer una fecha concreta de su propio bus, con formato
+  `YYYY-MM-DD`; no puede listar el directorio ni leer otro bus o una fecha con
+  formato inválido. Cada fila contiene únicamente `nombreVisible` string no
+  vacío; no se admiten otros campos ni días vacíos.
+
+**Prerrequisito de migración.** Todo bus preexistente que siga usando el APK
+anterior necesita `publicacionPiloto: { "modo": "legado" }` antes de desplegar
+esta candidata. Sin un modo explícito, la escritura legada se rechaza y el bus
+deja de actualizar su ubicación.
+
+**Permisos residuales.** La cuenta técnica conserva los permisos genéricos de
+`/usuarios/{uid}` (su propio perfil) y de `/comentarios` (creación con UID
+propio y rating 1–5). No obtiene lectura de `/asignaciones`, `/choferes`,
+`/buses`, `/administradores` ni `/choferes_uids`.
 
 ## Requisitos
 
@@ -71,10 +106,11 @@ npm test
 ```
 
 El comando valida configuración y puertos, selecciona Java 21 solo para el
-proceso hijo, arranca Authentication y RTDB, ejecuta los cuatro archivos de
+proceso hijo, arranca Authentication y RTDB, ejecuta los cinco archivos de
 prueba de forma secuencial y detiene los emuladores mediante `emulators:exec`.
 Un fallo devuelve código de salida distinto de cero. Repetir el comando realiza
-un arranque nuevo y vuelve a cargar datos ficticios.
+un arranque nuevo y vuelve a cargar datos ficticios. La regresión suma 78
+pruebas.
 
 `tests/rules.test.js` conserva las seis pruebas originales de la política de
 control:
@@ -87,7 +123,7 @@ control:
 - T6: configuraciones inseguras y servicios ausentes rechazados.
 
 `tests/i03-choferes.test.js` conserva los 18 casos de conductores y se ejecuta
-contra la candidata vigente: catálogo e individuos para administrador,
+contra la candidata histórica de la suite: catálogo e individuos para administrador,
 conductor y estudiante; usuario no autenticado; vínculo ausente, cruzado,
 numérico y con objeto; escritura administrativa; escritura denegada para
 conductor y estudiante; lectura cerrada de `/choferes_uids`; y perfil histórico
@@ -110,14 +146,23 @@ ratings enteros válidos y fuera de rango o con tipo incorrecto; mensaje vacío;
 timestamp de servidor; payload completo; actualización múltiple atómica;
 escritura directa al padre; y campos obligatorios.
 
+`tests/t03-piloto.test.js` añade 13 casos de PILOTO: convivencia de modos por
+placa; escrituras desde el padre sin alcance sobre placas migradas; buses
+preexistentes sin modo explícito; segundo UID y vínculo discordante; UID técnico
+indexado por error; lectura del vínculo y de fechas concretas; ausencia de
+listados y lecturas cruzadas; revocación con sesión activa; multipath
+administrativo con día ausente; atomicidad ante una ruta denegada; dos
+proyecciones en un solo guardado; formas válidas de `publicacionPiloto` y del
+directorio; y permisos residuales de usuario y feedback.
+
 `--test-concurrency=1` evita que un archivo cambie reglas mientras otro
 ejecuta pruebas. Cada archivo inicializa su propio entorno con su archivo de
-reglas; las dos suites I03 y la suite I04 cargan la candidata acumulativa
-vigente y el archivo de control carga `database.rules.json`. Los fixtures se
-cargan con `withSecurityRulesDisabled`; las aserciones de permisos usan
-clientes normales. `authenticatedContext` simula identidad para reglas: no es
-una prueba de login. La disponibilidad del emulador Auth se comprueba
-separadamente antes de cargar datos.
+reglas; las suites I03, I04 y T03 cargan políticas históricas y el
+archivo de control carga `database.rules.json`. Los fixtures se cargan con
+`withSecurityRulesDisabled`; las aserciones de permisos usan clientes normales.
+`authenticatedContext` simula identidad para reglas: no es una prueba de login.
+La disponibilidad del emulador Auth se comprueba separadamente antes de cargar
+datos.
 
 ### Integración de Auth y RTDB
 
@@ -125,10 +170,13 @@ separadamente antes de cargar datos.
 npm run test:integration
 ```
 
-Ejecuta `tests/auth-rtdb.integration.test.js`, que crea cuentas ficticias e
-inicia sesión contra Auth Emulator para comprobar el acceso a RTDB con esa
-identidad. A diferencia de `authenticatedContext`, ejercita el login local.
-No utiliza cuentas ni servicios de producción.
+Ejecuta `tests/auth-rtdb.integration.test.js` (B1), que crea cuentas ficticias
+e inicia sesión contra Auth Emulator para comprobar el acceso a RTDB con esa
+identidad. A diferencia de `authenticatedContext`, ejercita el login local. La
+suite carga la candidata T03 y fija su SHA-256; son ocho casos: los siete
+históricos de I03/I04 más B1.8, que recorre una cuenta técnica desde el login
+hasta la publicación, la parada, el rechazo en otro bus y la revocación con la
+sesión y el token aún vigentes. No utiliza cuentas ni servicios de producción.
 
 Para ejecutar integración y regresión en un mismo arranque:
 
@@ -136,8 +184,9 @@ Para ejecutar integración y regresión en un mismo arranque:
 npm run test:all
 ```
 
-Ambos comandos usan las mismas validaciones, aislamiento y cierre de
-emuladores que `npm test`. La ejecución sigue siendo secuencial.
+`npm run test:all` ejecuta B1 y las cinco suites de regresión: 86 pruebas en
+seis archivos. Ambos comandos usan las mismas validaciones, aislamiento y cierre
+de emuladores que `npm test`. La ejecución sigue siendo secuencial.
 
 ## Modo interactivo
 
@@ -159,7 +208,8 @@ npm run b2
 
 Arranca los emuladores, espera a que respondan y ejecuta `b2-seed.js` para
 cargar `rules/i03-i04.rules.json`, cuentas ficticias y datos de ejemplo de
-administración, conductores, bus y asignación.
+administración, conductores, bus y asignación. B2 conserva la candidata
+histórica I03 + I04 y su hash fijo; no ejercita el modelo T03.
 
 **La carga reemplaza la raíz de datos de RTDB Emulator.** No conserva
 ediciones de una sesión local previa. Las identidades de prueba se imprimen
@@ -168,6 +218,10 @@ en la terminal; no usar credenciales reales.
 El modo permanece abierto hasta **Ctrl+C en esa misma terminal**. No inicia
 AdminWeb ni cambia su conexión a Firebase. La URL que imprime el seed es
 solo una referencia: abrir AdminWeb normalmente no lo conecta al laboratorio.
+
+### Entorno T04 para el directorio de CENTRAL
+
+**Histórico.** T04 usaba `t04-seed.js`, la política de transición y el directorio diario. La validación de entonces registró 7/7 pruebas de integración, 3/3 unitarias, 86/86 de regresión  8/8 escenarios manuales. CENTRAL retiró el reconstruidor y las pruebas de proyección; El comando test:t04 fue retirado porque dependía de pruebas del modelo legado. `r02` y `r03` conservan escenarios de transición con sus propias reglas; no equivalen a una suite R11.
 
 ## Aislamiento
 
@@ -183,7 +237,7 @@ solo una referencia: abrir AdminWeb normalmente no lo conecta al laboratorio.
 - Una ejecución directa de `node --test tests/rules.test.js` sin emuladores
   debe fallar; no hay fallback a Firebase real.
 - La política de control usa solo rutas ficticias `/publico`, `/privado/{uid}` y `/bloqueado`.
-- La candidata vigente usa rutas reales de conductores, asignaciones y comentarios con datos exclusivamente ficticios.
+- Los escenarios históricos pueden usar rutas legadas con datos ficticios. Los nodos vigentes se definen en el esquema R11.
 - Los logs automáticos de Firebase quedan en esta carpeta. No se exportan datos.
 
 No se cambian variables globales de Windows. No usar comandos `deploy`,

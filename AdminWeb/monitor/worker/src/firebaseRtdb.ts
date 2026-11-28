@@ -4,7 +4,6 @@ export interface RtdbTarget {
   readonly mode?: RtdbMode;
   readonly origin: string;
   readonly namespace: string;
-  readonly busId: string;
 }
 
 // Proveedor intercambiable. Un ID token temporal no resuelve vigilancia continua.
@@ -43,8 +42,7 @@ export function validateTarget(target: RtdbTarget): void {
       ? url.origin === OPERATIVE_ORIGIN && target.namespace === OPERATIVE_NAMESPACE
       : url.protocol === 'http:' && isLoopback(url.hostname) && /^demo-[a-z0-9-]{1,60}$/.test(target.namespace);
     if (!destinationAllowed || url.username || url.password ||
-      url.pathname !== '/' || url.search || url.hash ||
-      !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(target.busId)) throw new Error();
+      url.pathname !== '/' || url.search || url.hash) throw new Error();
   } catch {
     throw new Error('Invalid local RTDB configuration');
   }
@@ -78,7 +76,7 @@ export async function readBody(response: Response): Promise<string | null> {
   }
 }
 
-export async function readTracking(
+export async function readSnapshot(
   target: RtdbTarget, authentication: AuthenticationProvider, timeoutMs: number,
   fetchImpl: HttpFetch = fetch,
 ): Promise<ReadResult> {
@@ -90,7 +88,7 @@ export async function readTracking(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const unavailable = (error: ReadError, httpStatus?: number): ReadResult => ({ status: 'unavailable', error, ...(httpStatus === undefined ? {} : { httpStatus }) });
   const operation = async (): Promise<ReadResult> => {
-    const url = new URL(`/ubicacion_buses/${target.busId}.json`, target.origin);
+    const url = new URL('/ubicacion_buses.json', target.origin);
     if (getRtdbMode(target.mode) === 'local-authenticated') {
       let token: string | null;
       try {

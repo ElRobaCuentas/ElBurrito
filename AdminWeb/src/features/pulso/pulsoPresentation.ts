@@ -1,4 +1,4 @@
-import type { Classification, CloseReason, IncidentKind, PulsoData } from './services/pulso_service.ts';
+import type { BusData, Classification, CloseReason, IncidentKind, LastCheck, ServiceState } from './services/pulso_service.ts';
 
 export const stateLabels: Record<Classification, { label: string; tone: 'warning' | 'success' | 'neutral' | 'info' }> = {
   'source-unavailable': { label: 'Fuente inaccesible', tone: 'warning' },
@@ -29,12 +29,16 @@ export const tripLabels: Record<Classification, { label: string; description: st
   'insufficient-data': { label: 'Información del recorrido incompleta', description: 'Los datos recibidos no permiten confirmar el estado del seguimiento.' },
 };
 
-export function monitorPresentation(check: NonNullable<PulsoData['lastCheck']>, old: boolean, queryFailed: boolean) {
-  const connection = { ok: 'Consulta completada', missing: 'Consulta completada, sin datos del bus', unavailable: 'No se pudo consultar' }[check.sourceStatus];
+export function servicePresentation(service: ServiceState | null, old: boolean, queryFailed: boolean) {
+  if (service === null) {
+    return { label: 'Sin comprobación de servicio', tone: 'neutral' as const, connection: 'Sin datos del servicio' };
+  }
+  const connection = { ok: 'Consulta completada', unavailable: 'No se pudo consultar',
+    invalid: 'Respuesta inválida de Firebase' }[service.status];
   if (old) return { label: 'Sin revisión reciente', tone: 'warning' as const, connection };
   if (queryFailed) return { label: 'Última revisión guardada', tone: 'warning' as const, connection };
-  if (check.sourceStatus === 'unavailable') return { label: 'Revisión con fallo de conexión', tone: 'warning' as const, connection };
-  if (check.sourceStatus === 'missing') return { label: 'Revisión sin datos del bus', tone: 'warning' as const, connection };
+  if (service.status === 'unavailable') return { label: 'Revisión con fallo de conexión', tone: 'warning' as const, connection };
+  if (service.status === 'invalid') return { label: 'Revisión con datos inválidos', tone: 'warning' as const, connection };
   return { label: 'Revisión reciente', tone: 'success' as const, connection };
 }
 export function formatMoment(at: number | null): string {
@@ -50,14 +54,18 @@ export function formatDuration(ms: number): string {
   return `${hours} h ${minutes % 60} min`;
 }
 // Solo envejece la comprobación recibida; nunca reclasifica el seguimiento.
-export function checkAge(check: NonNullable<PulsoData['lastCheck']>, receivedAt: number, now: number) {
+export function checkAge(check: LastCheck, receivedAt: number, now: number) {
   const ageMs = check.ageMs + Math.max(0, now - receivedAt);
   return { ageMs, old: check.freshness === 'old' || ageMs > check.staleAfterMs };
 }
+export function serviceAge(service: ServiceState, receivedAt: number, now: number) {
+  const ageMs = service.ageMs + Math.max(0, now - receivedAt);
+  return { ageMs, old: ageMs > service.staleAfterMs };
+}
 
-export function observedTripDetails(data: PulsoData, receivedAt: number, now: number, queryFailed: boolean) {
-  const state = data.observedState;
-  const check = data.lastCheck;
+export function observedTripDetails(bus: BusData, receivedAt: number, now: number, queryFailed: boolean) {
+  const state = bus.observedState;
+  const check = bus.lastCheck;
   if (!state || !check) return null;
   if (!state.monitoringActive) return { start: 'No aplica', elapsed: 'No aplica' };
   const start = state.observedTripStartedAt;

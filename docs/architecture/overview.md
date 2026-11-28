@@ -2,9 +2,10 @@
 
 Documento de la arquitectura implementada del Ecosistema El Burrito. Describe
 componentes, responsabilidades, comunicación, estado local, ciclo de vida del
-tracking y límites observables. Los contratos completos de datos viven en
-`firebase-schema.md`; las decisiones y su razonamiento, en `../adr/README.md`; la
-evidencia histórica, en `../diagnostics/resolved-bugs/`.
+tracking y límites observables. Cuando una decisión aprobada todavía no tiene
+implementación, se marca explícitamente como pendiente. Los contratos completos
+de datos viven en `firebase-schema.md`; las decisiones y su razonamiento, en
+`../adr/README.md`; la evidencia histórica, en `../diagnostics/resolved-bugs/`.
 
 ## Índice
 
@@ -40,17 +41,11 @@ El resto del ecosistema no es estrictamente unidireccional: CENTRAL administra
 configuración y PILOTO lee datos necesarios para operar.
 
 ```
-PILOTO ── escribe tracking ──▶ RTDB /ubicacion_buses/{busId}
-        │                                        │
-        └── lee perfil y asignaciones ◀──────────┘
-
-CENTRAL ── escribe/lee configuración ──▶ RTDB /choferes, /buses,
-        │                                   /asignaciones, /administradores
-        └── inicializa/elimina /ubicacion_buses/{placa} al crear/eliminar bus
-
-El Burrito ── escucha /ubicacion_buses ──▶ mapa
-        ├── lee /usuarios/{uid}
-        └── escribe /usuarios/{uid} y /comentarios
+CENTRAL → RTDB: perfiles, buses, programación y directorio mensual, bus operativo
+PILOTO ← RTDB: bus operativo y nombres visibles del mes
+PILOTO → RTDB /ubicacion_buses/{busId} → El Burrito (mapa)
+                   └─→ PULSO (cron) → D1 → API administrativa → CENTRAL
+El Burrito ↔ RTDB /usuarios/{uid}; El Burrito → /comentarios
 ```
 
 Firebase RTDB es el bus de sincronización del tracking y también el almacén de
@@ -63,44 +58,43 @@ un servidor de aplicación propio que opaque estas operaciones.
 
 | Aplicación | Rol | Función principal | Identidad | Autorización |
 |-----------|-----|-------------------|-----------|--------------|
-| PILOTO | **Conductor** | Capturar GPS, mantener presencia y escribir tracking en RTDB | DNI + contraseña | Sesión de conductor y reglas RTDB |
+| PILOTO | **Conductor** | Capturar GPS, mantener presencia y escribir tracking en RTDB | Una cuenta técnica en el teléfono compartido y PIN local | Sesión técnica habilitada por `/pilotos/{uid} = true` |
 | El Burrito | **Consumidor** (estudiante) | Leer tracking y renderizar el mapa; gestionar perfil y feedback | Email/contraseña o Google Sign-In | Sesión de estudiante y reglas por UID |
-| CENTRAL | **Administración** | Gestionar conductores, buses, asignaciones y administradores | DNI + contraseña | Nodo `/administradores/{uid}` |
+| CENTRAL | **Administración** | Gestionar perfiles, buses, programación mensual, bus operativo y administradores | DNI + contraseña | Nodo `/administradores/{uid}` |
 | Firebase RTDB | **Bus y almacén** | Sincronizar tracking y configuración | — | Reglas de seguridad |
 | Firebase Auth | **Identidad** | Autenticar las tres aplicaciones | — | — |
 
 La autenticación demuestra una identidad; la autorización decide qué puede
 hacer esa identidad. El rol no se deduce del email ni del UID: se deriva del
-nodo administrativo, del índice de conductores o de las reglas de cada path.
+nodo administrativo o de las reglas de cada ruta. La cuenta técnica identifica la sesión del servicio, no al conductor físico. El modelo inicial de ADR-032 evolucionó a la autorización independiente de placa de R11; ver §3.
 
 ### Operaciones entre componentes
 
 | Origen | Operación | Destino |
 |--------|-----------|---------|
 | PILOTO | Escribe posición y `isActive` del recorrido | `/ubicacion_buses/{busId}` |
-| PILOTO | Lee perfil y asignación diaria | `/choferes/{dni}`, `/asignaciones` |
-| PILOTO | Consulta estado de conexión para el respaldo I08 | `.info/connected` |
+| PILOTO | Verifica el acceso técnico y lee la placa y los nombres del mes | `/busOperativo`, comprobación negativa de `/administradores/{uid}`, `/directorioMensualPiloto/{mes}` |
+| CENTRAL | Guarda programación y proyección juntas | `/programacionMensual/{mes}` y `/directorioMensualPiloto/{mes}` |
+| PILOTO | Consulta estado de conexión para el respaldo de inicio | `.info/connected` |
 | El Burrito | Escucha la colección completa | `/ubicacion_buses` |
 | El Burrito | Lee y actualiza perfil | `/usuarios/{uid}` |
 | El Burrito | Crea feedback | `/comentarios` |
-| CENTRAL | CRUD de configuración y lectura de listas | `/choferes`, `/buses`, `/asignaciones`, `/administradores` |
+| CENTRAL | Gestión de perfiles, catálogo, placa y administradores | `/choferes`, `/buses`, `/busOperativo`, `/administradores` |
 | CENTRAL | Inicializa o elimina el nodo de un bus | `/ubicacion_buses/{placa}` |
-| PULSO | El Worker lee el tracking por HTTP público cada minuto en producción; conserva modos locales de prueba | REST `/ubicacion_buses/{busId}.json` |
+| PULSO | El Worker lee el snapshot completo por HTTP público cada minuto en producción; conserva modos locales de prueba | REST `/ubicacion_buses.json` |
 | PULSO | Verifica el rol de la sesión de CENTRAL al autorizar su API de lectura | REST `/administradores/{uid}.json` |
+
+Los permisos y los nodos retirados se detallan en el [esquema R11](firebase-schema.md).
 
 ### Autenticación y autorización
 
-- **PILOTO (conductores)**: Firebase Auth con email compuesto
-  `${dni}@conductor.com`. La contraseña inicial es el DNI, establecida al crear
-  el conductor desde CENTRAL. El gate de la app comprueba sesión, no rol.
+- **PILOTO**: Firebase Auth con una cuenta técnica; verificación remota de permisos y desbloqueo mediante PIN local (ver §3).
 - **CENTRAL (administradores)**: Firebase Auth con email `${dni}@admin.com`.
   Tras el login, el auth gate consulta `/administradores/{uid}` para autorizar
   el acceso al panel.
 - **El Burrito (estudiantes)**: Firebase Auth con email/contraseña o Google
   Sign-In. El perfil y el feedback se vinculan al UID autenticado.
-- **Autorización RTDB**: las reglas limitan la escritura de tracking a
-  conductores indexados en `/choferes_uids` o administradores, y las escrituras
-  de perfil/feedback al UID propio. La UI no sustituye esas reglas.
+- **Autorización RTDB**: la cuenta técnica habilitada escribe sobre buses registrados; administradores conservan acceso administrativo. Perfil y feedback se rigen por UID propio. La UI no sustituye las reglas.
 
 ### Proyectos y repositorios
 
@@ -117,33 +111,15 @@ independencia es de aplicación, no de repositorio.
 
 ```
 index.js → src/DriverApp.tsx
-              ├── sin sesión → LoginDriverScreen
-              └── con sesión → SendCoordinates
+              ├── sin sesión o bloqueado → PilotAccessScreen
+              └── desbloqueado → SendCoordinates + MonthlyDrivers
 ```
 
-`DriverApp.tsx` monta `onAuthStateChanged` y decide entre login y tracking. La
-app está destinada exclusivamente a conductores y no incluye panel de
-administración ni consulta `/administradores`. El gate solo comprueba que
-exista una sesión; no verifica por sí mismo el rol ni el flag `activo` del
-conductor. La separación operativa se apoya en la cuenta convencional de
-conductor y en las reglas de RTDB (ADR-023, ADR-025).
+`DriverApp.tsx` combina la sesión de Auth, la autorización técnica y el PIN. Si el motor está ocupado conserva la vista de tracking para poder detenerlo, aun si se invalida el acceso. No deriva identidad técnica de un perfil de conductor.
 
 ### Login y sesión
 
-`LoginDriverScreen` construye `${dni}@conductor.com` y llama a
-`auth().signInWithEmailAndPassword`. Maneja errores de red, credenciales
-inválidas y cuentas deshabilitadas.
-
-`DriverApp.tsx` escucha la sesión y deriva `driverDni` de la parte local del
-email. En cada cambio de usuario sincroniza Crashlytics con `setUserId(uid)` o
-`setUserId('')`. `SendCoordinates` contiene el resto de la lógica de tracking;
-el ciclo detallado está en §8.
-
-CERRAR SESIÓN es una acción separada de DETENER RECORRIDO: no escribe
-`isActive:false` ni detiene el servicio. La pantalla la ofrece en estado
-detenido o en la tarjeta de error de asignación; durante un recorrido activo se
-muestra DETENER, no CERRAR SESIÓN. La separación de responsabilidades está en
-ADR-026.
+`PilotAccessScreen` gestiona ingreso técnico, verificación y PIN. `MonthlyDrivers` consume solo los nombres visibles y permite una selección opcional que no controla el GPS. Ver [flujo de acceso](flows.md#57-autenticación-y-publicación-de-piloto) y [ciclo de tracking](tracking.md#8-ciclo-de-vida-del-tracking) para inicio, parada, relevos, sustitución de placa y recuperación.
 
 La estructura de archivos relevante está centralizada en §6.
 
@@ -195,31 +171,14 @@ Gestión contra RTDB:
 
 | Entidad | Path | Operaciones |
 |---------|------|-------------|
-| Choferes | `/choferes/{dni}` | Crear (Auth + RTDB + índice `/choferes_uids`), listar, editar, activar/desactivar (no se eliminan) |
-| Buses | `/buses/{placa}` | Crear e inicializar `/ubicacion_buses/{placa}`, listar, toggle, eliminar |
-| Asignaciones | `/asignaciones/{pushId}` | Crear para hoy/futuro con uno o varios turnos (valida mínimo 1, inicio < fin, mismo día, sin solape y los ordena), validar exclusividad conductor/fecha, listar, editar turnos (con la misma validación/orden) y cancelar |
+| Choferes | `/choferes/{dni}` | Crear perfiles sin cuentas Auth, listar, editar y activar/desactivar |
+| Buses | `/buses/{placa}`, `/busOperativo` | Alta/baja con ubicación, estado y selección explícita del bus operativo |
+| Programación | `/programacionMensual/{mes}`, `/directorioMensualPiloto/{mes}` | Bus previsto y conductores activos como nuevas opciones; conserva la selección inactiva ya guardada |
 | Administradores | `/administradores/{uid}` | Crear (Auth + RTDB), listar, editar, eliminar (nodo) |
 
-Al crear cuentas de Auth, `admin_service.ts` usa una **app temporal por
-operación** con `inMemoryPersistence` (`initializeApp(config, 'reg_...' /
-'admin_...')`) para no sobrescribir la sesión del admin actual (ADR-011,
-ADR-025).
+Al crear una cuenta de administrador, `admin_service.ts` usa una app temporal con `inMemoryPersistence` para no sobrescribir la sesión actual. La sección de asignaciones legadas y la proyección diaria fueron retiradas.
 
-Límites de la operación administrativa:
-
-- `createAsignacion` valida la exclusividad conductor/fecha en el cliente con
-  una lectura seguida de una escritura; no es una transacción atómica y dos
-  administradores podrían competir. No valida exclusividad del bus: varios
-  conductores pueden usar la misma placa.
-- `hasActiveOrFutureBusAssignment` se usa para bloquear la eliminación de un bus
-  con asignación activa o futura; no participa del alta de asignaciones.
-- Desactivar un conductor no cancela sus asignaciones ni detiene su tracking.
-  No existe eliminación física habitual de conductores.
-- Eliminar un administrador borra su nodo, no su cuenta de Authentication.
-- Crear un bus normaliza la placa y crea `/ubicacion_buses/{placa}` con
-  `isActive:false`. Eliminarlo también elimina ese nodo.
-- Los turnos son datos administrativos dentro de una asignación; no habilitan
-  ni bloquean el tracking.
+El bus previsto del mes no cambia `/busOperativo`; desactivar un perfil tampoco modifica el GPS ni la autorización técnica. Los límites de concurrencia, el guardado conjunto y la protección del bus operativo se describen en el [flujo administrativo](flows.md#56-flujo-administrativo) y el [esquema R11](firebase-schema.md).
 
 La estructura de archivos relevante está centralizada en §6.
 
@@ -235,8 +194,7 @@ PILOTO → RTDB → Worker de Cloudflare (cron) → D1
                                   API administrativa → CENTRAL
 ```
 
-El Worker comprueba el bus configurado cada minuto y persiste estado e
-incidentes. CENTRAL consulta `GET /api/pulso` con la sesión administrativa
+El Worker comprueba la raíz de ubicaciones cada minuto y persiste la revisión del servicio y el estado e incidentes por placa candidata. CENTRAL consulta `GET /api/pulso` con la sesión administrativa
 existente; la API autoriza mediante Firebase y lee D1, sin evaluar ni consultar
 el tracking. El refresco del navegador y el cron son procesos independientes.
 Se conservan modos locales de comprobación manual y programada para desarrollo.
@@ -249,10 +207,7 @@ en `firebase-schema.md`; los comandos de desarrollo, pruebas y despliegue, en el
 
 #### 3.2.1 Despliegue remoto e integración con CENTRAL (vigilancia activa)
 
-El MVP está implementado y publicado con vigilancia automática en Cloudflare y
-memoria D1; CENTRAL usa la API remota. Fue validado operativamente el
-**18/11/2026**, incluyendo interrupción, persistencia sin duplicados, recuperación,
-detención e inicio/duración observados.
+La vigilancia por servicio está publicada y validada según el responsable. Las pruebas del **18/11/2026** corresponden al monitor anterior por placa y se conservan como evidencia histórica.
 
 La configuración, las referencias de publicación y la integridad de migraciones
 están consolidadas en [PULSO §8](pulso.md#8-operación-en-producción); las ocho
@@ -288,7 +243,7 @@ StackNavigator (root)
         └── MapScreen (única pantalla del drawer; sin rutas admin)
 ```
 
-El gating de autenticación es declarativo según `isLoggedIn`. No existen rutas
+El gating de autenticación es declarativo según `isLoggedIn`. El Burrito conserva la lectura pública de `/ubicacion_buses` y no depende del login técnico, de la programación ni del selector de bus operativo. No existen rutas
 administrativas ni gating por `rol === 'admin'`. El módulo admin fue eliminado
 de la app; la evolución está documentada en ADR-025 y en el historial de
 `../diagnostics/resolved-bugs/adminweb.md`.
@@ -362,6 +317,10 @@ La estructura de archivos relevante está centralizada en §6.
 
 [Consultar sección](flows.md#56-flujo-administrativo).
 
+### 5.7 Autenticación y publicación de PILOTO
+
+[Consultar sección](flows.md#57-autenticación-y-publicación-de-piloto).
+
 ## 6. Componentes Principales
 
 [Consultar sección](flows.md#6-componentes-principales).
@@ -404,9 +363,9 @@ La estructura de archivos relevante está centralizada en §6.
 
 [Consultar sección](tracking.md#8-ciclo-de-vida-del-tracking).
 
-### 8.1 Carga inicial de la asignación
+### 8.1 Acceso y bus operativo
 
-[Consultar sección](tracking.md#81-carga-inicial-de-la-asignación).
+[Consultar sección](tracking.md#81-acceso-y-bus-operativo).
 
 ### 8.2 Secuencia de INICIAR
 
@@ -420,9 +379,9 @@ La estructura de archivos relevante está centralizada en §6.
 
 [Consultar sección](tracking.md#84-detener).
 
-### 8.5 Cerrar sesión y relevos
+### 8.5 Relevos y sustitución del vehículo
 
-[Consultar sección](tracking.md#85-cerrar-sesión-y-relevos).
+[Consultar sección](tracking.md#85-relevos-y-sustitución-del-vehículo).
 
 ### 8.6 Identidad I08 y respaldo offline
 

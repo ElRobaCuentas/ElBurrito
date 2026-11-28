@@ -7,6 +7,7 @@ export type IconName =
   | 'drivers'
   | 'bus'
   | 'assignment'
+  | 'calendar'
   | 'admins'
   | 'logout'
   | 'edit'
@@ -62,6 +63,12 @@ const ICONS: Record<IconName, ReactNode> = {
     <>
       <path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1" />
       <path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M7 3v4M17 3v4M3 10h18" />
     </>
   ),
   admins: (

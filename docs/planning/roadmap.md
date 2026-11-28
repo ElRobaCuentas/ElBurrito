@@ -34,7 +34,7 @@ La propuesta histórica de caducidad a los 60 s no es trabajo pendiente.
 | T4.3 — Geofencing | PILOTO | Pendiente | T4.2 | Punto Cero Dinámico (ADR-013), máquina de estados con Haversine e histéresis 40/80 m. La validación real depende de la implementación; ajustar radios contra multipath de edificios en campus. |
 | T5.2 — Smoothing | El Burrito | Pendiente | T4.4 | Interpolación (moving average / Kalman ligero). El ajuste fino depende de la implementación y de datos reales del circuito en campus. |
 | T5.1 — Calibración de paraderos | El Burrito | Pendiente | Presencia en Campus UNMSM | Coordenadas GPS reales de los 10 paraderos. Sin otra dependencia funcional documentada. |
-| PULSO — Vigilancia automática | AdminWeb (monitor) | Terminada | — | Implementada y desplegada en producción; validada operativamente el 18/11/2026 para AHK-459: interrupción, persistencia sin duplicados, recuperación, detención y ausencia de incidentes posteriores. Evidencia y alcance en [PULSO §9](../architecture/pulso.md#9-validación-operativa-del-mvp). |
+| PULSO — Vigilancia automática | AdminWeb (monitor) | Terminada | — | Vigilancia por servicio sin placa fija, publicada y validada según el responsable. La prueba anterior por placa queda en [PULSO §9](../architecture/pulso.md#9-validación-operativa-del-mvp). |
 | PULSO — Notificaciones de incidentes | PULSO | Pospuesta | PULSO — Vigilancia automática | Fuera del MVP cerrado; canal sin elegir y ejecución no autorizada. Ver §2.1. |
 | PULSO — Integración con Central | AdminWeb | Terminada | — | API administrativa, pantalla y refresco implementados y publicados. Inicio y duración observados validados el 18/11/2026 mediante observación continuada; prueba 3 sin ejecución independiente completa. Los límites de la evidencia se conservan en [PULSO §9](../architecture/pulso.md#9-validación-operativa-del-mvp); los procedimientos técnicos, en el README de AdminWeb. |
 
@@ -49,8 +49,7 @@ con 6 tests unitarios (T2.2), disponible para T4.3 y T5.2.
 
 ### 2.1 Evolución de PULSO posterior al MVP
 
-El MVP de PULSO está implementado, desplegado y validado operativamente el
-18/11/2026. Su cierre no completa el MVP general de El Burrito ni sus criterios
+PULSO supervisa el servicio y está publicado según el responsable. La evidencia del 18/11/2026 corresponde al modelo previo por placa. Su cierre no completa el MVP general de El Burrito ni sus criterios
 de jornada completa, que siguen en `mvp.md`.
 
 **Limitaciones conocidas:** las de [PULSO §10](../architecture/pulso.md#10-limitaciones-y-evolución-futura)
@@ -70,13 +69,13 @@ de planificación se mantendrán aquí.
 | Telemetría del fix GPS y diagnóstico de PILOTO | Contrato del productor, señales observables y validación; no confundir heartbeat de publicación con frescura del fix. Relación con I10, sin reabrirla automáticamente. |
 | Identidad inequívoca de recorrido y evidencia de detención | Contrato e integración de campos hoy no conectados; no equivale a habilitar una rama del evaluador. |
 | Supervisión externa de PULSO y observabilidad de El Burrito | Señales, servicio independiente, alcance y tratamiento de fallos; el monitor no garantiza detectar su propia caída. |
-| Operación multi-bus de PULSO | Selección de buses, ejecución y presentación administrativa; el MVP supervisa un bus configurado. |
+| Operación de flota con recorridos simultáneos | El monitor ya evalúa varias placas candidatas, pero en la operación actual más de un bus marcado activo se presenta como anomalía, no como gestión de flota. |
 
 ## 3. Tareas postergadas
 
 | Tarea | Decisión vigente | Referencia |
 |-------|------------------|------------|
-| I09 — Autorización GPS por asignación | Postergada; no condiciona I03/I08. | `../architecture/firebase-schema.md` §9 |
+| I09 — Autorización GPS por asignación | Antecedente sin aplicación al modelo R11; ya no hay asignaciones diarias ni cuentas individuales operativas. | `../architecture/firebase-schema.md` §9 |
 | I10 — Heartbeat/antigüedad del fix GPS | Postergada; conservar comportamiento aprobado. | `../architecture/overview.md` §8.3 |
 | P06 — Perfil incompatible | Postergada; no reabrir automáticamente. La fuente original `correciones_piloto_pruebas.md` fue retirada; no es un enlace vigente. | Decisión preservada del registro anterior de ROADMAP.md (Git). |
 | Mantenimiento — Eliminar registro legacy `com.burritouserapp` (`b9b8149c`) en Firebase Console | No bloqueante; limpieza post-MVP. No afecta T1. | Firebase Console |
@@ -92,7 +91,7 @@ no las convierte en requisitos idénticos ni permite dar una por cumplida con la
 | C2 — Ocultar debug panels en producción | Paneles de diagnóstico de producción; no exige por sí sola eliminar el código de T1.2. | Antes de la release candidate. Queda fuera de las dependencias de T1. |
 | T2.3 — Asegurar credenciales de firma | Configuración de `gradle.properties` en ambas apps; no equivale por sí sola a rotar el keystore. | Diferida hasta empaquetar v1.2.0. |
 | S3 — Rotar keystore de release y contraseña de `gradle.properties` | Rotación de clave y contraseña, distinta de asegurar su configuración (T2.3). | Antes de publicar en Play Store. |
-| W12 — `toggleChoferStatus` no limpia `choferes_uids` | Hoy `activo:false` NO revoca la autorización de escritura RTDB. La semántica aceptada del MVP es elegibilidad futura, no revocación GPS en caliente (ADR-024). | **Revisar antes de producción**; no implica aprobar una revocación inmediata descartada para el MVP. |
+| W12 — `toggleChoferStatus` no limpiaba `choferes_uids` | Condición histórica del login individual. R11 retiró ese vínculo; el estado del perfil solo afecta nuevas selecciones, no la autorización técnica. | Sin aplicación al modelo vigente. |
 
 **Discrepancia previa de S3:** se conserva la exigencia de rotación antes de
 Play Store, pero `../diagnostics/troubleshooting.md` §10 registra que no se ha decidido rotar

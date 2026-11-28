@@ -69,7 +69,7 @@ async function evaluate(data: unknown) {
   await response.body?.cancel();
 }
 async function snapshot() {
-  return JSON.stringify(await Promise.all(['tracking_state', 'tracking_observations', 'tracking_incidents']
+  return JSON.stringify(await Promise.all(['tracking_state', 'tracking_observations', 'tracking_incidents', 'service_checks']
     .map(async table => (await db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()).results)));
 }
 before(async () => {
@@ -81,7 +81,7 @@ before(async () => {
     workers_dev: false, preview_urls: false, send_metrics: false,
     vars: {
       PULSO_LOCAL_ONLY: 'true', PULSO_MEMORY: 'd1-local', RTDB_MODE: 'local-authenticated',
-      RTDB_ORIGIN: database, RTDB_NAMESPACE: project, BUS_ID: 'SCREEN-INTEGRATION',
+      RTDB_ORIGIN: database, RTDB_NAMESPACE: project,
       FIREBASE_ID_TOKEN: administrator.idToken, PUBLICATION_STALE_AFTER_MS: '180000',
       RECOVERY_CONFIRMATIONS_REQUIRED: '2', MAX_FUTURE_SKEW_MS: '5000', READ_TIMEOUT_MS: '5000',
       PULSO_ADMIN_PROJECT_ID: project, PULSO_ADMIN_RTDB_ORIGIN: database, PULSO_ADMIN_RTDB_NAMESPACE: project,
@@ -151,10 +151,10 @@ describe('Central → proxy Vite → Worker real → misma D1 local', { timeout:
     assert.ok(await browser.evaluate(includes('Inicio observado')));
     assert.ok(await browser.evaluate(includes('Tiempo de recorrido')));
     assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-screen h2")].map(h => h.textContent)'),
-      ['Estado del recorrido', 'Estado de PULSO', 'Incidentes']);
+      ['Estado de PULSO', 'Estado del recorrido · SCREEN-INTEGRATION', 'Incidentes']);
     const start = (await db.prepare('SELECT observed_trip_started_at FROM tracking_state').first())?.observed_trip_started_at;
     assert.ok(typeof start === 'number');
-    assert.equal(await browser.evaluate(`document.querySelector('.pulso-summary .card').innerText.includes(new Intl.DateTimeFormat('es-PE', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Lima' }).format(${start}))`), true);
+    assert.equal(await browser.evaluate(`document.querySelector('.pulso-summary .card:nth-child(2)').innerText.includes(new Intl.DateTimeFormat('es-PE', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Lima' }).format(${start}))`), true);
     assert.equal(await snapshot(), before);
   });
   it('muestra abiertos y cerrados; mantiene los últimos 20 y no escribe ni evalúa al actualizar', async () => {

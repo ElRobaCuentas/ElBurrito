@@ -35,7 +35,7 @@
     <td align="center" width="33%">
       <img src="docs/assets/gestion.svg" alt="" width="40"><br>
       <strong>CENTRAL</strong><br>
-      Gestión de conductores, buses y asignaciones.<br>
+      Gestión de perfiles, programación mensual y bus operativo.<br>
       <a href="AdminWeb/README.md">Panel administrativo →</a>
     </td>
     <td align="center" width="33%">
@@ -51,7 +51,7 @@
 
 <div align="center">
   <img src="docs/assets/arquitectura.svg" alt="PILOTO publica en Firebase Realtime Database y El Burrito consulta la ubicación. CENTRAL gestiona datos en Firebase y consulta la API de PULSO. PULSO lee el tracking de Firebase y guarda incidentes en D1." width="960">
-  <p>PILOTO publica la ubicación en Firebase y El Burrito la consulta. PULSO observa las publicaciones y registra incidentes; CENTRAL gestiona datos y consulta el monitor.</p>
+  <p>PILOTO publica la ubicación del bus operativo en Firebase desde el teléfono compartido y El Burrito la consulta. PULSO observa las publicaciones sin una placa fija y registra incidentes; CENTRAL configura la operación y consulta el monitor.</p>
   <p><a href="docs/architecture/overview.md">Explorar la arquitectura →</a></p>
 </div>
 

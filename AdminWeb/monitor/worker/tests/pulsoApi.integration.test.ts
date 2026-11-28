@@ -46,7 +46,7 @@ async function evaluate(data: unknown) {
   return response.json();
 }
 async function snapshot() {
-  return JSON.stringify(await Promise.all(['tracking_state', 'tracking_observations', 'tracking_incidents']
+  return JSON.stringify(await Promise.all(['tracking_state', 'tracking_observations', 'tracking_incidents', 'service_checks']
     .map(async table => (await db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()).results)));
 }
 
@@ -66,7 +66,7 @@ before(async () => {
     workers_dev: false, preview_urls: false, send_metrics: false,
     vars: {
       PULSO_LOCAL_ONLY: 'true', PULSO_MEMORY: 'd1-local',
-      RTDB_MODE: 'local-authenticated', RTDB_ORIGIN: databaseOrigin, RTDB_NAMESPACE: project, BUS_ID: 'API-INTEGRATION',
+      RTDB_MODE: 'local-authenticated', RTDB_ORIGIN: databaseOrigin, RTDB_NAMESPACE: project,
       FIREBASE_ID_TOKEN: administrator.idToken, PUBLICATION_STALE_AFTER_MS: '180000',
       RECOVERY_CONFIRMATIONS_REQUIRED: '2', MAX_FUTURE_SKEW_MS: '5000', READ_TIMEOUT_MS: '5000',
       PULSO_ADMIN_PROJECT_ID: project, PULSO_ADMIN_RTDB_ORIGIN: databaseOrigin, PULSO_ADMIN_RTDB_NAMESPACE: project,
@@ -89,8 +89,7 @@ describe('API real en workerd, D1 local y reglas administrativas versionadas en 
     const response = await api();
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
-    assert.deepEqual(await response.json(), { status: 'no-data', busId: 'API-INTEGRATION', observedState: null,
-      lastCheck: null, activeIncidents: [], recentIncidents: [] });
+    assert.deepEqual(await response.json(), { service: null, buses: [], activeIncidents: [], recentIncidents: [] });
   });
   it('las reglas deniegan al usuario sin rol aunque envíe el UID de otro administrador', async () => {
     const response = await api(other.idToken, { 'X-User-Uid': administrator.localId, 'X-Pulso-Local': '1' });
@@ -118,11 +117,11 @@ describe('API real en workerd, D1 local y reglas administrativas versionadas en 
     const response = await api();
     assert.equal(response.status, 200);
     const body = await response.json() as any;
-    assert.equal(body.observedState.classification, 'active-publication-stale');
+    assert.equal(body.buses[0].observedState.classification, 'active-publication-stale');
     assert.equal(body.activeIncidents.length, 1);
     assert.equal(body.recentIncidents[0].id, body.activeIncidents[0].id);
     assert.equal(body.activeIncidents[0].closedAt, null);
-    assert.ok(body.lastCheck.evaluatedAt >= at);
+    assert.ok(body.buses[0].lastCheck.evaluatedAt >= at);
     assert.equal(await snapshot(), previous);
     const text = JSON.stringify(body);
     for (const secret of [administrator.idToken, administrator.localId, 'PRIVATE', '-12.123456', '-77.123456', 'prior_state_json']) {
@@ -130,7 +129,7 @@ describe('API real en workerd, D1 local y reglas administrativas versionadas en 
     }
     await evaluate({ isActive: false });
     const stopped = await (await api()).json() as any;
-    assert.equal(stopped.observedState.declaredActive, false);
+    assert.equal(stopped.buses[0].observedState.declaredActive, false);
     assert.deepEqual(stopped.activeIncidents, []);
     assert.equal(stopped.recentIncidents[0].closeReason, 'tracking-inactive');
   });

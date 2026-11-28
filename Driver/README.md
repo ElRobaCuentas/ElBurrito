@@ -9,8 +9,8 @@ los nodos de tracking. Está diseñada para ejecutarse en dispositivos
 Android dedicados instalados en los buses.
 
 **PILOTO es de uso exclusivo de conductores**: su única función es capturar GPS y
-escribirlo en RTDB. No incluye panel administrativo. La gestión de
-conductores, buses y asignaciones se realiza exclusivamente desde
+escribirlo en RTDB. El teléfono operativo se comparte entre conductores y usa una cuenta técnica protegida por PIN local. No incluye panel administrativo. La gestión de
+perfiles, programación mensual y bus operativo se realiza desde
 **CENTRAL**.
 
 ## Stack Principal
@@ -20,7 +20,7 @@ conductores, buses y asignaciones se realiza exclusivamente desde
 | Framework | React Native 0.83.1 (CLI) |
 | Lenguaje | TypeScript |
 | Base de datos | Firebase Realtime Database + Auth (23.8.x) |
-| Foreground Service | `react-native-background-actions` 4.1.0 |
+| Foreground Service | `react-native-background-actions` |
 | Geolocalización | `@react-native-community/geolocation` 3.4.x |
 
 ## Requisitos de Plataforma
@@ -51,8 +51,7 @@ Se necesita `android/app/google-services.json` correspondiente al proyecto
 Firebase usado para desarrollo; no asumir que una copia contiene una
 configuración válida para otro entorno.
 
-No se requiere archivo `.env`. Las credenciales de Firebase se
-configuran exclusivamente mediante `google-services.json`.
+No se requiere archivo `.env`. El cliente usa `google-services.json` para configurar la app Firebase; el acceso técnico fuera del laboratorio requiere que Firebase exponga una `databaseURL` HTTPS en las opciones. Las credenciales de la cuenta técnica se ingresan en PILOTO, no en archivos del repositorio.
 
 **iOS no está soportado.** El Foreground Service tipo `location` depende
 de APIs nativas de Android que no existen en iOS. Esta app es
@@ -69,7 +68,7 @@ Android-only y no está probada en iOS.
 | Logs Android (PowerShell) | `adb logcat \| Select-String RNBackground` |
 | Formatear un archivo | `npx prettier --write <file>` |
 
-La suite estándar es `npm test -- --runInBand --ci` (9 suites, 120 pruebas).
+La suite estándar es `npm test -- --runInBand --ci`.
 `jest.config.js` contiene las excepciones de transformación para React Native y
 las dependencias ESM; no requiere flags adicionales.
 
@@ -79,20 +78,23 @@ las dependencias ESM; no requiere flags adicionales.
 src/
 ├── DriverApp.tsx              # Entrypoint, auth gate
 ├── screen/
-│   ├── LoginDriverScreen.tsx  # Login con DNI
-│   └── SendCoordinates.tsx    # Tracking, permisos, GPS, debug console
+│   ├── PilotAccessScreen.tsx   # Acceso técnico, configuración y desbloqueo por PIN
+│   ├── MonthlyDrivers.tsx     # Nombres del mes y selección visual opcional
+│   └── SendCoordinates.tsx    # Arranque, parada, permisos y motor GPS
 └── services/
+    ├── pilotAccess.ts         # Autorización técnica y acceso al PIN nativo
+    ├── pilotTripAccess.ts      # Bus operativo y respaldo de inicio en memoria
     └── firebase_service.ts    # Escritura a RTDB (tracking)
 ```
 
 ## Flujo de Tracking
 
 ```
-Login con DNI
+Cuenta técnica → PIN local
     ↓
-Consulta /asignaciones → obtiene busId
+Directorio mensual (selección visual opcional)
     ↓
-Solicita permisos Android
+INICIAR → permisos Android → verifica /busOperativo y fija la placa
     ↓
 Inicia Foreground Service (tipo location)
     ↓
@@ -108,8 +110,8 @@ consultar el [esquema Firebase](../docs/architecture/firebase-schema.md).
 
 ## Estado de Implementación
 
-- Login con DNI + contraseña.
-- Asignación automática de bus desde `/asignaciones`.
+- Cuenta técnica, PIN local y directorio mensual. Los relevos no requieren cerrar sesión ni detener el GPS.
+- Bus operativo configurado en CENTRAL. Una ejecución conserva su placa hasta DETENER; el siguiente inicio comprueba el bus seleccionado.
 - Rastreo GPS continuo con foreground service.
 - Servicio de ubicación con las declaraciones requeridas para Android 14;
   esto no garantiza compatibilidad con todos los dispositivos.
@@ -117,7 +119,9 @@ consultar el [esquema Firebase](../docs/architecture/firebase-schema.md).
   permisos o la terminación del proceso pueden interrumpir las publicaciones;
   el watchdog intenta recuperar fallos mientras el proceso sigue vivo.
 
-**Pendiente**: geofencing, control de turnos.
+Android **1.1.0 (2)**: compilación release, instalación y validación física confirmadas por el responsable. Ver [estado de entrega](../docs/engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa) y [ciclo de tracking](../docs/architecture/tracking.md#8-ciclo-de-vida-del-tracking), con respaldo de inicio offline y límites de recuperación.
+
+**Pendiente**: geofencing. La programación mensual no implementa control de turnos.
 
 ## Documentación Relacionada
 

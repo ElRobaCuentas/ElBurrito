@@ -1,6 +1,6 @@
 # CENTRAL — Panel de administración web
 
-Panel web para la gestión de conductores, buses y asignaciones por fecha del sistema **El Burrito**. Permitido solo para usuarios cuyo UID existe en `/administradores/` en Firebase RTDB.
+Panel web del Ecosistema El Burrito para la gestión de perfiles de conductores, buses, programación mensual y bus operativo. El acceso requiere un UID registrado en `/administradores/` en Firebase RTDB.
 
 ## Stack
 
@@ -29,27 +29,25 @@ src/
 │   ├── screen/
 │   │   ├── ChoferesScreen.tsx       ← Gestión de conductores (crear, editar, activar/desactivar)
 │   │   ├── BusesScreen.tsx          ← Gestión de buses (crear, activar/desactivar, eliminar)
-│   │   ├── AsignacionesScreen.tsx   ← Formulario y listado por fecha, editar horarios
+│   │   ├── MonthlyScheduleScreen.tsx ← Programación mensual
 │   │   └── AdminsScreen.tsx         ← Gestión de administradores
-│   ├── components/
-│   │   └── TurnosEditor.tsx         ← Editor reutilizable de turnos
-│   ├── services/
-│   │   ├── admin_service.ts         ← Toda la lógica CRUD (Firebase Auth + RTDB)
-│   │   └── admin_check.ts           ← Verificación de rol admin en /administradores/{uid}
-│   └── utils/
-│       ├── turno.ts                 ← Modelo/validación/format de turnos
-│       └── turnoDraft.ts            ← Estado de edición de turnos
+│   └── services/
+│       ├── admin_service.ts         ← Lógica CRUD (Firebase Auth + RTDB)
+│       ├── pilotDirectory.ts        ← Cálculo puro del directorio diario
+│       ├── pilotDirectoryWriter.ts  ← Escritura serializada y multipath
+│       └── admin_check.ts           ← Verificación de rol admin en /administradores/{uid}
 └── shared/
     ├── config/
     │   ├── env.ts                   ← Validación de variables VITE_FIREBASE_*
-    │   └── firebase.ts              ← Inicialización de Firebase (Auth + RTDB)
+    │   ├── firebase.ts              ← Inicialización de Firebase (Auth + RTDB)
+    │   └── t04Emulators.ts          ← Configuración fija de emuladores T04
     ├── layout/
     │   ├── AppShell.tsx             ← Sidebar + topbar + drawer móvil; provee la sesión (admin)
     │   └── SessionContext.tsx       ← Contexto con los datos del admin en sesión
     ├── ui/                          ← Primitivas reutilizables (Button, Field, Card, Modal, Toast…)
     └── utils/
         ├── dni.ts                   ← Normalización y validación de DNI (8 dígitos)
-        ├── format.ts                ← Formateo de fechas y nombres de admin
+        ├── format.ts                ← Formateo de fechas, marcas de creación y nombres de admin
         ├── date.ts                  ← Fechas de calendario America/Lima
         └── timeout.ts               ← Helper con timeout para reads de RTDB
 ```
@@ -65,7 +63,7 @@ La interfaz usa un **sistema de diseño propio basado en CSS con tokens** (sin d
 | `layout.css` | App shell: sidebar, topbar, contenido y drawer móvil |
 | `components.css` | Primitivas reutilizables (botones, campos, cards, badges, etc.) |
 | `overlays.css` | Modal, diálogo de confirmación y toasts |
-| `screens.css` | Login, pantallas de auth y asignaciones |
+| `screens.css` | Login y pantallas del panel |
 
 - **Tema claro:** cian `#00AEEF`, gris `#F5F5F5`, fondo blanco y texto `#222222`. Tipografía **Barlow** y **Barlow Condensed**, cargadas desde Google Fonts en `index.html`.
 - **App shell** (`shared/layout/AppShell.tsx`): sidebar tipo línea de ruta + topbar en escritorio; drawer en móvil. Muestra la identidad del admin en sesión y expone los datos vía `SessionContext`/`useSession`. Las rutas (`AdminNavigator`) se renderizan dentro del shell.
@@ -87,25 +85,18 @@ completo se mantiene en la [arquitectura compartida](../docs/architecture/overvi
 
 | Módulo | Ruta | Descripción |
 |--------|------|-------------|
-| **Asignaciones** | `/` (`/asignaciones` redirige) | Formulario de creación y listado por fecha con horarios, placa, conductor y fecha de creación cuando está disponible. Permite editar horarios o cancelar asignaciones |
-| **Choferes** | `/choferes` | Crear, listar, editar y activar/desactivar conductores. Desactivar conserva su cuenta y su historial (no se elimina). Cada creación genera una cuenta Firebase Auth (`{dni}@conductor.com`) y el nodo en `/choferes/{dni}` |
-| **Buses** | `/buses` | Crear, listar, activar/desactivar y eliminar buses. Al crear, se inicializa `/ubicacion_buses/{placa}` con `isActive: false` |
+| **Programación mensual** | `/` | Seleccionar mes de Lima, bus previsto y conductores activos. Guarda también el directorio mensual de PILOTO. |
+| **Choferes** | `/choferes` | Crear, listar, editar y activar/desactivar perfiles. No crea cuentas de Firebase Auth; desactivar conserva el perfil. |
+| **Buses** | `/buses` | Crear, listar, activar/desactivar y eliminar buses, y seleccionar el bus operativo. Al crear se inicializa su ubicación inactiva; no se permite eliminar el bus seleccionado. |
 | **Administradores** | `/admins` | Crear, editar y retirar el acceso administrativo. Crear genera cuenta Firebase Auth (`{dni}@admin.com`) y nodo en `/administradores/{uid}`. Retirar acceso borra solo el nodo RTDB; la cuenta Auth se elimina manualmente en Firebase Console |
+| **PULSO** | `/pulso` | Consultar el estado e historial de seguimiento sin iniciar comprobaciones. |
 
-### Asignaciones y turnos
+### Programación y bus operativo
 
-- Una asignación activa por conductor + fecha; un solo bus.
-- `turnos` es un array de intervalos `{ inicio, fin }` en minutos; mínimo uno, mismo día, sin solapamientos y ordenado.
-- `horaInicio`/`horaFin` se mantienen como espejo del primer turno para compatibilidad.
-- Los turnos no inician ni detienen el tracking del conductor; el conductor sigue usando el bus asignado.
-- Al crear no se comprueba que el bus esté libre; sí se bloquea su eliminación si tiene una asignación activa o futura.
+1. Abrir Programación mensual, elegir el mes y el bus previsto, seleccionar los conductores y guardar. Solo se ofrecen perfiles activos como opciones nuevas; los inactivos ya guardados permanecen en la programación.
+2. Para seleccionar un vehículo, usar **Buses → Seleccionar bus operativo**. Guardar el bus previsto del mes no cambia esa selección, y cambiarla no redirige un recorrido en curso. Para continuar el servicio en otro vehículo, seguir el [flujo de sustitución](../docs/architecture/tracking.md#85-relevos-y-sustitución-del-vehículo).
 
-Los contratos de nodos, campos y permisos se mantienen en el
-[esquema Firebase](../docs/architecture/firebase-schema.md),
-sin duplicarlos en este README.
-
-Desactivar un conductor conserva su cuenta e historial: no cancela sus
-asignaciones ni detiene por sí solo el tracking de PILOTO.
+La sección Asignaciones legadas y el directorio diario se retiraron. La estructura de datos y permisos está en el [esquema Firebase](../docs/architecture/firebase-schema.md); el guardado conjunto y sus límites, en el [flujo administrativo](../docs/architecture/flows.md#56-flujo-administrativo).
 
 ## Variables de entorno
 
@@ -143,6 +134,10 @@ npm run dev
 El puerto predeterminado del dev server es `http://localhost:5173`; consultar
 la URL que imprima Vite si ese puerto está ocupado.
 
+### Entorno local del directorio (T04)
+
+El nombre `t04-local` se conserva para la conexión aislada a Auth y RTDB locales (`npm run dev:t04`, puerto 5174), pero el reconstruidor y la suite de directorio diario de CENTRAL ya no existen. `npm run test:r02` en `AdminWeb/` cubre el calendario y la selección mensual. Los modos R02/R03 de [FirebaseLab](../FirebaseLab/README.md) corresponden a reglas anteriores; no certifican R11.
+
 ## Monitor PULSO (local y despliegue remoto)
 
 El monitor vive en `monitor/` y se ejecuta aparte del panel. Su MVP quedó
@@ -160,10 +155,10 @@ En Windows, el runner de integración utiliza el JBR de Android Studio.
 
 | Entorno | Uso y configuración |
 |---------|---------------------|
-| Base local | `npm run dev` usa loopback:8787 y habilita `/evaluate`, pero por sí solo no configura fuente, bus ni D1. |
-| `memory-local` | D1 `pulso-memory-local` con binding `PULSO_DB`, `remote:false`, memoria `d1-local` y umbrales del MVP. Por defecto apunta a RTDB:9000, namespace `demo-pulso-memory`; hay que completar bus y token local. |
-| `operative` | Comprobación manual local de la fuente pública operativa. Requiere bus explícito; `runScheduledCheck` la rechaza con `operative-manual-only`. No usar para el sandbox. |
-| `production` | Worker `pulso-monitor`, modo `cloudflare`, memoria `d1`, D1 `pulso-memory-production`, bus `AHK-459`; configuración completa en `monitor/worker/wrangler.jsonc`. |
+| Base local | `npm run dev` en `monitor/worker` usa loopback:8787 y habilita `/evaluate`; por sí solo no configura destino ni D1. |
+| `memory-local` | D1 `pulso-memory-local` (`PULSO_DB`, `remote:false`, `d1-local`). Por defecto apunta a RTDB:9000 con namespace `demo-pulso-memory`; configurar destino local y token temporal. |
+| `operative` | Diagnóstico manual desde loopback contra la raíz pública operativa; memoria desactivada y sin cron configurado. No usar para el sandbox. |
+| `production` | Worker `pulso-monitor`, modo `cloudflare`, memoria `d1`, D1 `pulso-memory-production`; lee la raíz pública sin placa fija. Configuración en `monitor/worker/wrangler.jsonc`. |
 | CENTRAL `pulso-local` | Auth:19099 y RTDB:19000, proyecto `demo-pulso-api`. No carga `.env` operativo; proxy HTTP loopback hacia `PULSO_WORKER_ORIGIN` (por defecto :8787). |
 
 La API requiere `PULSO_ADMIN_PROJECT_ID`, `PULSO_ADMIN_RTDB_ORIGIN` y
@@ -189,7 +184,6 @@ lectura del tracking en el modo local autenticado.
    destino de esos emuladores y un ID token temporal emitido por su Auth:
 
 ```dotenv
-BUS_ID=PULSO-LOCAL
 RTDB_ORIGIN=http://127.0.0.1:19000
 RTDB_NAMESPACE=demo-pulso-api
 PULSO_ADMIN_PROJECT_ID=demo-pulso-api
@@ -252,7 +246,7 @@ ejecución actual de las suites.
 
 ### Migraciones y publicación en producción
 
-Las migraciones `0001`, `0002` y `0003` ya están aplicadas en producción.
+El contrato vigente del Worker requiere las migraciones `0001`–`0004` (incluida `service_checks`); el estado operativo informado está en el [registro de entrega](../docs/engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa).
 Para mantenimiento futuro, revisar primero cuenta, entorno, binding, UUID y
 migraciones pendientes contra `wrangler.jsonc`. Antes de ejecutar los pasos
 aplicables, seguir la [política de publicación y fijación del SHA](../docs/engineering/versioning-and-releases.md#8-central-y-pulso).

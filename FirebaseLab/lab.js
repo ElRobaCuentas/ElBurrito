@@ -10,12 +10,19 @@ export const PROJECT_ID = 'demo-el-burrito-i03i04';
 export const HOST = '127.0.0.1';
 const PORTS = { auth: 9099, database: 9000, hub: 4400, logging: 4500 };
 export const DATABASE_URL = `http://${HOST}:${PORTS.database}/?ns=${PROJECT_ID}`;
-const REGRESSION_TEST_FILES = 'tests/rules.test.js tests/i03-choferes.test.js tests/i03-asignaciones.test.js tests/i04-comentarios.test.js';
+export const PILOTO_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-piloto.rules.json');
+export const R01_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-r01-piloto.rules.json');
+export const R03_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-r01-r03-piloto.rules.json');
+const REGRESSION_TEST_FILES = [
+  'tests/rules.test.js', 'tests/i03-choferes.test.js', 'tests/i03-asignaciones.test.js',
+  'tests/i04-comentarios.test.js', 'tests/t03-piloto.test.js', 'tests/r03-piloto.test.js',
+].join(' ');
 const INTEGRATION_TEST_FILES = 'tests/auth-rtdb.integration.test.js';
 const TEST_FILES = {
   test: REGRESSION_TEST_FILES,
   integration: INTEGRATION_TEST_FILES,
   all: `${INTEGRATION_TEST_FILES} ${REGRESSION_TEST_FILES}`,
+  'r03-test': 'tests/r03-piloto.test.js',
 };
 
 // Una sola frontera de configuración, antes de crear clientes o cargar fixtures.
@@ -106,8 +113,8 @@ async function requireFreePorts() {
 }
 
 async function main(mode) {
-  assert.ok(['test', 'integration', 'all', 'emulators', 'b2'].includes(mode),
-    'Uso: node lab.js test|integration|all|emulators|b2');
+  assert.ok(['test', 'integration', 'all', 'emulators', 'b2', 't04', 't04-test', 'r02', 'r02-test', 'r03', 'r03-test'].includes(mode),
+    'Uso: node lab.js test|integration|all|emulators|b2|t04|t04-test|r02|r02-test|r03|r03-test');
   const config = await loadConfiguration();
   await requireFreePorts();
   const javaHome = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Android', 'Android Studio', 'jbr');
@@ -127,26 +134,31 @@ async function main(mode) {
     FIREBASE_EMULATORS_PATH: path.join(ROOT, '.cache', 'emulators'),
     FIREBASE_CLI_DISABLE_MOTD: '1',
   };
-  const isInteractive = mode === 'emulators' || mode === 'b2';
+  const isInteractive = ['emulators', 'b2', 't04', 'r02', 'r03'].includes(mode);
   const args = [cli, isInteractive ? 'emulators:start' : 'emulators:exec',
     '--project', PROJECT_ID, '--config', path.join(ROOT, 'firebase.json'),
     '--only', 'auth,database', '--non-interactive'];
-  if (!isInteractive) args.push(`node --test --test-concurrency=1 --test-timeout=30000 ${TEST_FILES[mode]}`);
+  if (mode === 't04-test') args.push('node t04-seed.js && node --test --test-timeout=30000 ../AdminWeb/tests/pilotDirectory.integration.test.ts');
+  else if (mode === 'r02-test') args.push('node t04-seed.js r02 && node --test --test-timeout=30000 ../AdminWeb/tests/monthlySchedule.integration.test.ts');
+  else if (!isInteractive) args.push(`node --test --test-concurrency=1 --test-timeout=30000 ${TEST_FILES[mode]}`);
   console.log(`Laboratorio: ${PROJECT_ID}; Auth ${HOST}:9099; RTDB ${HOST}:9000; Java 21; CLI ${cliPackage.version}; modo ${mode}`);
   const child = spawn(process.execPath, args, { cwd: ROOT, env, stdio: 'inherit' });
   // Ctrl+C llega también a la CLI en la consola; dejarla cerrar sus emuladores.
   const onInterrupt = () => {};
   process.on('SIGINT', onInterrupt);
   try {
-    if (mode === 'b2') {
+    if (isInteractive && mode !== 'emulators') {
       await waitForEmulators(config);
-      console.log('B2: emuladores listos; cargando candidata y datos ficticios.');
-      const seed = spawnSync(process.execPath, [path.join(ROOT, 'b2-seed.js')], {
+      console.log(`${mode.toUpperCase()}: emuladores listos; cargando candidata y datos ficticios.`);
+      const seedArgs = mode === 'r02' || mode === 'r03'
+        ? [path.join(ROOT, 't04-seed.js'), mode]
+        : [path.join(ROOT, `${mode}-seed.js`)];
+      const seed = spawnSync(process.execPath, seedArgs, {
         cwd: ROOT, env, stdio: 'inherit',
       });
       if (seed.status !== 0) {
         child.kill('SIGINT');
-        throw new Error(`La carga de datos B2 falló con código ${seed.status}.`);
+        throw new Error(`La carga de datos ${mode.toUpperCase()} falló con código ${seed.status}.`);
       }
     }
     process.exitCode = await new Promise((resolve, reject) => {

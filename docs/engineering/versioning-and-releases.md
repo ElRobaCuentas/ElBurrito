@@ -283,7 +283,7 @@ adb -s "$serial" shell dumpsys package com.burritodriverapp |
     Select-String -Pattern 'versionCode=|versionName='
 ```
 
-Confirmar versión y probar acceso, asignación, INICIAR/publicación y DETENER en
+Confirmar versión y probar acceso técnico, PIN, directorio mensual, bus operativo, INICIAR/publicación y DETENER en
 condiciones controladas antes del servicio. Registrar fecha, dispositivo sin
 datos sensibles, versiones previa/nueva y resultado. Compilar no acredita instalar.
 
@@ -348,5 +348,17 @@ para artefacto, firma, hash y evidencias. El enlace pertenece al repositorio
 anterior de User y se conserva como evidencia histórica. Al corte del
 **19/11/2026**, los desarrolladores reportaron envío a revisión;
 aprobación/disponibilidad para testers seguían sin confirmar. El estado actual
-se consulta en Play Console. Los pasos Driver de esta guía siguen pendientes de
-validación como entrega formal.
+se consulta en Play Console. Este registro histórico no describe el estado actual del canal.
+
+## 12. Estado de la simplificación operativa
+
+Estado confirmado por el responsable del proyecto; esta consolidación no consulta producción ni certifica la procedencia de los binarios.
+
+| Componente | Estado confirmado |
+|---|---|
+| El Burrito (UserApp) | Android `1.2.0 (3)`, compatible con el contrato R11 de ubicación. No hubo cambios de código de El Burrito para esta simplificación. |
+| PILOTO | Android `1.1.0 (2)`: APK release generado, instalado y validado en el teléfono operativo. La instalación física no acredita por sí sola una entrega registrada mediante tag o GitHub Release. |
+| CENTRAL y PULSO | Actualizados en producción y confirmados en funcionamiento. |
+| Firebase | R11 publicada; asignaciones y cuentas individuales legadas y vehículos de prueba retirados. `EAP-439` es el vehículo operativo; `AHK-459` solo figura como antecedente de pruebas. |
+
+Las versiones declaradas se leen en `User/android/app/build.gradle` y `Driver/android/app/build.gradle`. Los cambios de implementación están registrados en `feat/piloto-operational-simplification`; **la integración en `main` sigue pendiente**. El historial de la rama identifica cambios de código, no el SHA exacto de una compilación ni los IDs, fechas o releases de publicación de esta entrega. Para el registro formal se aplica el procedimiento de §§3–8 con evidencia verificable.

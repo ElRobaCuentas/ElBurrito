@@ -27,20 +27,20 @@ No hay script de typecheck ni archivo `.env`.
 ## 3. Arquitectura mínima
 
 ```
-index.js → DriverApp.tsx (auth gate)
-         → LoginDriverScreen (sin sesión) | SendCoordinates (con sesión)
+index.js → DriverApp.tsx (sesión y autorización técnica)
+         → PilotAccessScreen (cuenta/PIN) | SendCoordinates + MonthlyDrivers
 ```
 
 | Archivo | Rol |
 |---------|-----|
 | `SendCoordinates.tsx` | **Crítico**: tracking, permisos, GPS, debug |
 | `firebase_service.ts` | Escritura RTDB |
+| `pilotAccess.ts`, `pilotTripAccess.ts` | Verificación técnica y resolución de placa para INICIAR |
+| `PilotPinPackage.kt` | PIN local protegido por Android Keystore |
 
-La app consulta `/asignaciones` y escribe en `/ubicacion_buses/{busId}`. Ciclo
-completo: `../docs/architecture/tracking.md` §8; payloads: `../docs/architecture/firebase-schema.md`.
+PILOTO lee `/busOperativo` y el directorio mensual por mes de Lima; escribe en `/ubicacion_buses/{busId}`. No consulta asignaciones diarias ni autentica conductores individuales. Ver [tracking §8](../docs/architecture/tracking.md#8-ciclo-de-vida-del-tracking) y [esquema R11](../docs/architecture/firebase-schema.md).
 
-Ciclo: login → `loadAssignment()` → `startProcess` → permisos Android →
-`BackgroundJob.start` → `locationTask` → `updateBusLocation` → `stopProcess`.
+Ciclo: cuenta técnica → PIN → INICIAR → permisos Android → verifica sesión y placa → foreground service → DETENER. Seleccionar un nombre es opcional y no interviene en ese ciclo.
 
 ---
 
@@ -55,8 +55,7 @@ Ciclo: login → `loadAssignment()` → `startProcess` → permisos Android →
   la única fuente de verdad para `isActive: false`. Si el proceso muere de forma
   anormal, `isActive` puede quedar en `true`; el watchdog reintenta dentro del
   proceso, pero no cubre la terminación del proceso.
-- `stopProcess` no cierra sesión. Cerrar sesión es una acción independiente con
-  confirmación por Alert.
+- `stopProcess` no cierra sesión. BLOQUEAR APP vuelve al PIN cuando el motor está libre; un relevo no debe interrumpir el GPS. La confirmación remota de `false` es independiente de la parada local.
 
 ### 4.2 Foreground Service
 
@@ -104,6 +103,7 @@ Ciclo: login → `loadAssignment()` → `startProcess` → permisos Android →
   (`import auth from '@react-native-firebase/auth'`). El `import()` dinámico en
   `stopProcess` se eliminó al separar el logout en un botón independiente. No
   revertir a import dinámico.
+- Mantener separados cuenta Auth técnica, PIN local y autorización R11. No leer `/pilotos` desde el cliente ni sustituir la comprobación remota por el estado local. Conservar el respaldo offline acotado al mismo UID y día, y la placa fijada para GPS y DETENER.
 
 ### 4.8 Marcadores de historial
 
@@ -116,6 +116,6 @@ Ciclo: login → `loadAssignment()` → `startProcess` → permisos Android →
 
 - `npm run lint` sin errores nuevos.
 - Sin `console.log` temporales.
-- Ciclo de tracking intacto (login → start → stop → logout).
+- Ciclo técnico intacto (autorización y PIN → inicio → publicación → parada → bloqueo).
 - Foreground Service consistente en los tres lugares si se modificó.
 - Documentación sincronizada según `../AGENTS.md` §7.

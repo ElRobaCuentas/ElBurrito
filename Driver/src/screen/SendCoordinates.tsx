@@ -1,24 +1,29 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     AppState, PermissionsAndroid, Platform,
-    Pressable, StyleSheet, Text, View, ScrollView,
-    DeviceEventEmitter, Alert, Linking, ActivityIndicator, useWindowDimensions
+    Pressable, StyleSheet, Text, View,
+    DeviceEventEmitter, Alert, Linking
 } from 'react-native';
 // T11: Importamos las nuevas funciones dinámicas y la base de datos
 import { updateBusLocation, stopBusService } from '../services/firebase_service';
-import database from '@react-native-firebase/database';
 import auth from '@react-native-firebase/auth';
 import BackgroundJob from 'react-native-background-actions';
 import Geolocation from '@react-native-community/geolocation';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { COLORS } from '../shared/theme/colors';
 import { TYPOGRAPHY } from '../shared/theme/typography';
-import { pause, withTimeout } from '../shared/utils/timeout';
 import crashlytics from '@react-native-firebase/crashlytics';
+import type { PilotStart } from '../services/pilotTripAccess';
+import { MonthlyDrivers } from './MonthlyDrivers';
 
-interface Props {
-    driverDni: string;
-}
+type Props = {
+    technical: {
+        uid?: string;
+        busId: string | null;
+        resolveStart: () => Promise<PilotStart>;
+        onLock: () => void;
+    };
+};
 
 const sendLog = (text: string, type: 'info' | 'error' | 'success' | 'warning' = 'info') => {
     const timestamp = new Date().toLocaleTimeString();
@@ -39,66 +44,6 @@ const WATCHDOG_INTERVAL_MS = 10000;
 // que el watchdog no interprete el bus estacionado como servicio muerto.
 const HEARTBEAT_INTERVAL_MS = 8000;
 
-// C4.3: Timeout y reintentos al cargar la asignación.
-// El timeout cubre el intento COMPLETO (lectura de chofer + lectura de asignación).
-const ASSIGNMENT_TIMEOUT_MS = 10000;
-const ASSIGNMENT_RETRIES = 2;
-const ASSIGNMENT_RETRY_PAUSE_MS = 1500;
-
-// I08: solo selección diaria; no controla la continuidad del recorrido activo.
-const getLimaDate = () => {
-    const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit',
-    }).formatToParts(new Date());
-    const part = (type: string) => parts.find(value => value.type === type)!.value;
-    return `${part('year')}-${part('month')}-${part('day')}`;
-};
-
-interface DailyAssignment {
-    driverDni: string;
-    date: string;
-    busId: string;
-    assignmentId: string;
-}
-
-const queryDailyAssignment = async (driverDni: string) => {
-    const snapshot = await database().ref('/asignaciones')
-        .orderByChild('choferId').equalTo(driverDni).once('value');
-    // La respuesta puede atravesar medianoche: seleccionar con la fecha al resolver.
-    const date = getLimaDate();
-    const candidates: DailyAssignment[] = [];
-    let invalid = false;
-    if (snapshot.exists()) {
-        snapshot.forEach(child => {
-            const value = child.val();
-            if (!value || typeof value.fecha !== 'string') {
-                invalid = true;
-                return undefined;
-            }
-            if (value.fecha !== date) return undefined;
-            // equalTo limita el conductor; tampoco aceptar una contradicción explícita.
-            if ((value.choferId !== undefined && value.choferId !== driverDni) ||
-                typeof value.activo !== 'boolean') {
-                invalid = true;
-                return undefined;
-            }
-            if (!value.activo) return undefined;
-            if (!child.key || typeof value.busId !== 'string' || !value.busId.trim() ||
-                [...value.busId as string].some(character =>
-                    '.#$[]/'.includes(character) || character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
-                invalid = true;
-                return undefined;
-            }
-            candidates.push({driverDni, date, busId: value.busId, assignmentId: child.key});
-            return undefined;
-        });
-    }
-    const problem = invalid ? 'La asignación contiene datos inválidos. Contacta a la oficina.' :
-        candidates.length > 1 ? 'Hay asignaciones contradictorias para hoy. Contacta a la oficina.' :
-        candidates.length === 0 ? 'No tienes un bus asignado para hoy. Contacta a la oficina.' : null;
-    return {assignment: problem ? null : candidates[0], problem};
-};
-
 // I07: autoridad del recorrido compartida entre montajes, no recursos del GPS.
 const trackingIntent = {
     generation: 0,
@@ -109,11 +54,18 @@ const trackingIntent = {
     stopFailed: false,
     sending: false,
     recoveryFailed: false,
-    // I08: identidad fijada al validar INICIAR; independiente de la próxima asignación.
-    run: null as Pick<DailyAssignment, 'driverDni' | 'busId'> | null,
+    // I08: identidad fijada al validar INICIAR.
+    run: null as {uid: string; busId: string} | null,
 };
 // Notifica solo a las pantallas montadas; las operaciones no retienen sus setters.
 const publishTrackingState = () => DeviceEventEmitter.emit('PRO_TRACKING_STATE');
+export const subscribeToTrackingState = (listener: () => void) => {
+    const subscription = DeviceEventEmitter.addListener('PRO_TRACKING_STATE', listener);
+    return () => subscription.remove();
+};
+export const isTrackingBusy = () => trackingIntent.shouldRun || trackingIntent.sending ||
+    trackingIntent.starting !== null || trackingIntent.restarting !== null ||
+    trackingIntent.stopping !== null || trackingIntent.stopFailed || BackgroundJob.isRunning();
 const isCurrentRun = (generation: number) =>
     trackingIntent.shouldRun && trackingIntent.generation === generation;
 
@@ -318,120 +270,20 @@ const requestAllPermissions = async (): Promise<boolean> => {
     return true;
 };
 
-export const SendCoordinates = ({ driverDni }: Props) => {
+export const SendCoordinates = ({ technical }: Props) => {
     const [isSending, setIsSending] = useState(trackingIntent.sending);
     const [isStarting, setIsStarting] = useState(trackingIntent.starting !== null || trackingIntent.restarting !== null);
     const [isStopping, setIsStopping] = useState(trackingIntent.stopping !== null);
     const [stopFailed, setStopFailed] = useState(trackingIntent.stopFailed);
-    const [logs, setLogs] = useState<any[]>([]);
-    const [pausedLogs, setPausedLogs] = useState<any[] | null>(null);
     
     // C3: Estado del watchdog de reinicio automático
     const lastPulseRef = useRef(0);
     const [recoveryFailed, setRecoveryFailed] = useState(trackingIntent.recoveryFailed);
     
-    // T11: Nuevos estados para la auto-asignación
-    const [busId, setBusId] = useState<string | null>(null);
-    const [asignacionId, setAsignacionId] = useState<string | null>(null);
-    const [loadingAssignment, setLoadingAssignment] = useState(true);
-    const [driverName, setDriverName] = useState<string | null>(null);
-
-    // C4.3: Estados y guards de la carga de asignación
-    const [assignmentError, setAssignmentError] = useState(false);
-    const [retrying, setRetrying] = useState(false);
-    const fetchGenRef = useRef(0);
-    const isLoadingAssignmentRef = useRef(false);
-    // Respaldo B, solo en memoria de esta pantalla y para el mismo conductor/día.
-    const validatedAssignmentRef = useRef<DailyAssignment | null>(null);
-    const assignmentDriverRef = useRef(driverDni);
-    assignmentDriverRef.current = driverDni;
-
-    const [showDebug, setShowDebug] = useState(false);
-    const { width: viewportWidth, fontScale } = useWindowDimensions();
-    const stackInfoRows = viewportWidth < 360 || fontScale > 1.25;
-
-    // C4.3: Carga de la asignación con timeout por intento completo y reintento acotado.
-    // Cada i ntento corre dentro de ASSIGNMENT_TIMEOUT_MS y cubre ambas lecturas de Firebase
-    // (chofer + asignación) con un solo reloj. El guard de generación (fetchGenRef) ignora
-    // respuestas tardías de un intento vencido para que no sobrescriban un ciclo más nuevo
-    // (Promise.race no cancela la consulta, solo deja de esperarla).
-    const loadAssignment = useCallback(async () => {
-        if (isLoadingAssignmentRef.current) return;
-        isLoadingAssignmentRef.current = true;
-        const gen = ++fetchGenRef.current;
-        setLoadingAssignment(true);
-        setAssignmentError(false);
-        setRetrying(false);
-        try {
-            for (let intento = 1; intento <= ASSIGNMENT_RETRIES; intento++) {
-                if (gen !== fetchGenRef.current) return;
-                if (intento > 1) {
-                    setRetrying(true);
-                    sendLog(`⚠️ Reintentando la carga de asignación (${intento}/${ASSIGNMENT_RETRIES})...`, "warning");
-                    await pause(ASSIGNMENT_RETRY_PAUSE_MS);
-                    if (gen !== fetchGenRef.current) return;
-                }
-                try {
-                    const r = await withTimeout((async () => {
-                        let name: string | null = null;
-                        try {
-                            const choferSnapshot = await database().ref(`/choferes/${driverDni}`).once('value');
-                            if (choferSnapshot.exists()) {
-                                const chofer = choferSnapshot.val();
-                                name = `${chofer.nombre} ${chofer.apellidos}`.trim();
-                            }
-                        } catch (e: any) {
-                            // El nombre es opcional: su fallo no debe tumbar el intento.
-                            // Se loguea solo si este intento sigue siendo el actual.
-                            if (gen === fetchGenRef.current) {
-                                sendLog(`❌ Error consultando nombre del conductor: ${e.message}`, "error");
-                            }
-                        }
-
-                        const result = await queryDailyAssignment(driverDni);
-                        return { name, ...result };
-                    })(), ASSIGNMENT_TIMEOUT_MS);
-
-                    if (gen !== fetchGenRef.current || assignmentDriverRef.current !== driverDni) return;
-                    // Resultado aplicado solo si seguimos siendo la generación actual
-                    setDriverName(r.name);
-                    if (r.name) {
-                        sendLog("Conductor identificado", "success");
-                    } else {
-                        sendLog("Perfil del conductor no disponible", "error");
-                    }
-                    validatedAssignmentRef.current = r.assignment;
-                    setBusId(r.assignment?.busId ?? null);
-                    setAsignacionId(r.assignment?.assignmentId ?? null);
-                    if (r.assignment) {
-                        sendLog(`Bus asignado: ${r.assignment.busId} (datos disponibles del SDK; no certifica actualización remota)`, "success");
-                    } else {
-                        // Resultado válido: Firebase respondió y no hay asignación. No se reintenta.
-                        sendLog(`❌ ${r.problem}`, "error");
-                    }
-                    setLoadingAssignment(false);
-                    return;
-                } catch (e: any) {
-                    if (gen !== fetchGenRef.current) return;
-                    sendLog(`❌ Intento ${intento}/${ASSIGNMENT_RETRIES} falló: ${e.message}`, "error");
-                }
-            }
-            if (gen !== fetchGenRef.current) return;
-            // Se agotaron los reintentos: salir del spinner y mostrar la tarjeta de error
-            setLoadingAssignment(false);
-            setAssignmentError(true);
-        } finally {
-            // Regla del equipo: liberar el guard en TODOS los caminos (éxito, timeout,
-            // error, retorno temprano). Si quedara en true, REINTENTAR dejaría de funcionar.
-            isLoadingAssignmentRef.current = false;
-        }
-    }, [driverDni]);
+    const technicalUidRef = useRef(technical?.uid);
+    technicalUidRef.current = technical?.uid;
 
     useEffect(() => {
-        const logSubscription = DeviceEventEmitter.addListener('PRO_DEBUG_LOG', (newLog) => {
-            setLogs(prev => [...prev, newLog].slice(-30));
-        });
-
         // C3: La UI escucha el pulso del motor para conocer la última posición enviada
         const pulseSubscription = DeviceEventEmitter.addListener('PRO_LOCATION_PULSE', (payload: { ts: number }) => {
             lastPulseRef.current = payload.ts;
@@ -456,27 +308,21 @@ export const SendCoordinates = ({ driverDni }: Props) => {
         });
 
         // C4.7: Al re-montar, si el servicio sigue activo se restaura el estado visual.
-        // Va después de los listeners (para que sendLog funcione) y antes de
-        // loadAssignment() porque únicamente restaura el estado del motor: no depende
-        // de Firebase ni modifica la asignación. isRunning() conserva true cuando el
+        // Los listeners restauran el estado del motor sin consultar Firebase.
+        // isRunning() conserva true cuando el
         // proceso y el singleton JS sobrevivieron al cierre de la app.
         if (trackingIntent.shouldRun && trackingIntent.sending &&
             trackingIntent.starting === null && trackingIntent.restarting === null && BackgroundJob.isRunning()) {
-            setLogs([]);
             lastPulseRef.current = Date.now();
             sendLog("Recorrido restaurado: el servicio seguía activo en segundo plano", "success");
         }
 
-        // C4.3: Carga de la asignación con timeout y reintento acotado (ver loadAssignment)
-        loadAssignment();
-
         return () => {
-            logSubscription.remove();
             pulseSubscription.remove();
             trackingSubscription.remove();
             appStateSub.remove();
         };
-    }, [driverDni, loadAssignment]);
+    }, []);
 
     // C3: Arranca el BackgroundJob (usado por INICIAR y por el reinicio automático)
     const startBackgroundJob = useCallback(async (generation: number) => {
@@ -490,8 +336,8 @@ export const SendCoordinates = ({ driverDni }: Props) => {
             };
             currentLocationExecution = execution;
             lastPulseRef.current = Date.now();
-            // T11: Inyectamos el driverDni y el busId al servicio
-            const options = getBackgroundOptions(run.driverDni, run.busId, execution.id);
+            // T11: Inyectamos la identidad técnica y el busId al servicio.
+            const options = getBackgroundOptions(run.uid, run.busId, execution.id);
             try {
                 await BackgroundJob.start(locationTask, options);
             } catch (error) {
@@ -573,13 +419,15 @@ export const SendCoordinates = ({ driverDni }: Props) => {
     const startProcess = async () => {
         if (trackingIntent.starting !== null || trackingIntent.restarting !== null ||
             trackingIntent.stopping !== null || trackingIntent.stopFailed || BackgroundJob.isRunning()) return;
+        const uid = technical?.uid;
+        const sameTechnicalSession = () => Boolean(uid && technicalUidRef.current === uid && auth().currentUser?.uid === uid);
+        if (technical && !sameTechnicalSession()) return;
 
         const generation = ++trackingIntent.generation;
         trackingIntent.shouldRun = true;
         trackingIntent.starting = generation;
         publishTrackingState();
 
-        setLogs([]);
         sendLog("Inicio solicitado", "info");
 
         try {
@@ -590,56 +438,33 @@ export const SendCoordinates = ({ driverDni }: Props) => {
                 return;
             }
 
-            let assignment: DailyAssignment | null = null;
-            try {
-                const result = await withTimeout(queryDailyAssignment(driverDni), ASSIGNMENT_TIMEOUT_MS);
-                if (!isCurrentRun(generation) || assignmentDriverRef.current !== driverDni) return;
-                // Una cancelación, ausencia, conflicto o dato inválido conocido revoca el respaldo.
-                validatedAssignmentRef.current = result.assignment;
-                assignment = result.assignment;
-                setBusId(assignment?.busId ?? null);
-                setAsignacionId(assignment?.assignmentId ?? null);
-                if (!assignment) {
+            if (technical) {
+                if (!uid || !sameTechnicalSession()) {
                     trackingIntent.shouldRun = false;
-                    Alert.alert('Bloqueo', result.problem!);
                     return;
                 }
-                sendLog('Asignación comprobada con datos disponibles del SDK; no garantiza confirmación remota reciente.');
-            } catch (error: any) {
-                if (!isCurrentRun(generation) || assignmentDriverRef.current !== driverDni) return;
-                const denied = /permission[-_]denied|unauth/i.test(`${error.code ?? ''} ${error.message ?? ''}`);
-                if (denied) validatedAssignmentRef.current = null;
-                // Un timeout solo NO habilita el inicio: exigir desconexión conocida y respaldo vigente.
-                let offline = false;
-                if (!denied) {
-                    try {
-                        const connection = await withTimeout(
-                            database().ref('.info/connected').once('value'), ASSIGNMENT_TIMEOUT_MS,
-                        );
-                        offline = connection.val() === false;
-                    } catch { /* Estado desconocido: no autoriza respaldo. */ }
-                }
-                if (!isCurrentRun(generation) || assignmentDriverRef.current !== driverDni) return;
-                const saved = validatedAssignmentRef.current;
-                if (offline && saved?.driverDni === driverDni && saved.date === getLimaDate()) {
-                    assignment = saved;
-                    sendLog('⚠️ Inicio sin conexión: asignación conservada del mismo conductor y día. Puede haber cancelaciones remotas aún no recibidas.', 'warning');
-                } else {
+                const result = await technical.resolveStart();
+                if (!isCurrentRun(generation)) return;
+                if ('problem' in result) {
                     trackingIntent.shouldRun = false;
-                    Alert.alert('No se pudo validar la asignación', 'No hay una asignación válida disponible para iniciar. Conéctate y vuelve a intentarlo.');
+                    Alert.alert('No se pudo iniciar', result.problem === 'denied'
+                        ? 'El teléfono no está autorizado.' : result.problem === 'invalid-bus'
+                            ? 'No hay un bus operativo válido. Comunícate con la oficina.'
+                            : 'No se pudo verificar el bus operativo. Revisa la conexión y vuelve a intentarlo.');
                     return;
                 }
-            }
-            if (!isCurrentRun(generation)) return;
-            if (assignment.date !== getLimaDate()) {
-                validatedAssignmentRef.current = null;
-                trackingIntent.shouldRun = false;
-                Alert.alert('Cambió el día', 'Vuelve a presionar INICIAR para validar la asignación del nuevo día.');
+                if (!sameTechnicalSession()) {
+                    trackingIntent.shouldRun = false;
+                    return;
+                }
+                if (result.offline) sendLog('Inicio sin conexión con la última placa verificada hoy.', 'warning');
+                // El parámetro histórico del servicio identifica al dispositivo, nunca al conductor visual.
+                trackingIntent.run = {uid, busId: result.busId};
+                sendLog("Iniciando servicio Android");
+                await startBackgroundJob(generation);
                 return;
             }
-            trackingIntent.run = {driverDni: assignment.driverDni, busId: assignment.busId};
-            sendLog("Iniciando servicio Android");
-            await startBackgroundJob(generation);
+
         } catch (e: any) {
             if (!isCurrentRun(generation)) return;
             trackingIntent.shouldRun = false;
@@ -651,17 +476,6 @@ export const SendCoordinates = ({ driverDni }: Props) => {
                 publishTrackingState();
             }
         }
-    };
-
-    const handleLogout = () => {
-        Alert.alert(
-            'Cerrar sesión',
-            '¿Está seguro de que desea cerrar sesión?',
-            [
-                { text: 'Cancelar', style: 'cancel' },
-                { text: 'Sí, cerrar sesión', style: 'destructive', onPress: () => auth().signOut() },
-            ]
-        );
     };
 
     const stopProcess = async () => {
@@ -723,187 +537,72 @@ export const SendCoordinates = ({ driverDni }: Props) => {
         }
     };
 
-    const hasTrackingControls = isSending || isStarting || isStopping || stopFailed;
+    const hasTrackingControls = isSending || isStarting || isStopping || stopFailed || isTrackingBusy();
     const trackingActive = isSending && !isStarting && !isStopping && !stopFailed;
     const showStopFailure = stopFailed && !isStopping;
-    const displayedBusId = hasTrackingControls && trackingIntent.run ? trackingIntent.run.busId : busId;
+    const displayedBusId = hasTrackingControls && trackingIntent.run ? trackingIntent.run.busId : technical.busId;
 
     return (
-        <View style={styles.container}>
-            <ScrollView
-                contentContainerStyle={styles.scrollContent}
-                keyboardShouldPersistTaps="handled"
-            >
-                {loadingAssignment && !hasTrackingControls ? (
-                    <View style={styles.loadingContainer}>
-                        <ActivityIndicator size="large" color={COLORS.primary} />
-                        <Text style={styles.loadingText}>
-                            {retrying ? 'Problemas de conexión. Reintentando…' : 'Cargando asignación...'}
+            <View style={styles.technicalLayout}>
+                <View>
+                    <View style={[styles.statusSection, showStopFailure && styles.statusSectionError]}>
+                        <View style={[styles.statusDot, showStopFailure ? styles.statusDotError : trackingActive ? styles.statusDotActive : styles.statusDotInactive]} />
+                        <Text style={[styles.statusText, showStopFailure ? styles.statusTextError : trackingActive ? styles.statusTextActive : styles.statusTextInactive]}>
+                            {isStopping ? 'Deteniendo…' : stopFailed ? 'No se pudo completar la detención' : isStarting ? 'Iniciando…' : isSending ? 'Servicio de ubicación activo' : 'Detenido'}
                         </Text>
                     </View>
-                ) : assignmentError && !hasTrackingControls ? (
-                    // C4.3: Se agotaron los reintentos — tarjeta visible, nunca atrapar al conductor.
-                    // CERRAR SESIÓN siempre accesible. REINTENTAR dispara un nuevo ciclo de 2 intentos.
-                    <View style={styles.errorCard}>
-                        <Text style={styles.errorTitle}>No se pudo cargar tu asignación</Text>
-                        <Text style={styles.errorSubtitle}>
-                            Verifica tu conexión a Internet e inténtalo nuevamente.
-                        </Text>
-                        <Pressable
-                            onPress={loadAssignment}
-                            style={styles.btnStart}
-                        >
-                            <Text style={[styles.btnText, styles.btnTextStart]}>REINTENTAR</Text>
+                    <Text style={styles.operatingPlate}>{displayedBusId || 'Por verificar'}</Text>
+                </View>
+                <View style={styles.technicalDrivers}>
+                    {technical.uid && <MonthlyDrivers key={technical.uid} active={hasTrackingControls} />}
+                </View>
+                <View style={styles.technicalActions}>
+                    {recoveryFailed && <Text style={styles.errorText}>El envío de ubicación se detuvo y no pudo recuperarse automáticamente. Presiona INICIAR para reintentar.</Text>}
+                    {hasTrackingControls ? (
+                        <Pressable onPress={stopProcess} style={[styles.btnStop, styles.btnStopSecondary]} accessibilityLabel="DETENER RECORRIDO">
+                            <MaterialCommunityIcons name="stop" size={20} color={COLORS.danger} style={styles.btnIcon} accessible={false} />
+                            <Text style={styles.btnStopSecondaryText}>DETENER RECORRIDO</Text>
                         </Pressable>
-                        <Pressable
-                            onPress={handleLogout}
-                            style={styles.btnLogout}
-                            accessibilityLabel="CERRAR SESIÓN"
-                        >
-                            <MaterialCommunityIcons name="logout" size={20} color={COLORS.textMuted} style={styles.btnIcon} accessible={false} />
-                            <Text style={styles.btnLogoutText}>CERRAR SESIÓN</Text>
+                    ) : technical.uid ? <>
+                        <Pressable onPress={startProcess} style={[styles.btnStart, styles.technicalStart]} accessibilityLabel="INICIAR RECORRIDO">
+                            <MaterialCommunityIcons name="play" size={20} color="#06283D" style={styles.btnIcon} accessible={false} />
+                            <Text style={[styles.btnText, styles.btnTextStart]}>INICIAR RECORRIDO</Text>
                         </Pressable>
-                    </View>
-                ) : (
-                    <>
-                        <View style={[styles.statusSection, showStopFailure && styles.statusSectionError]}>
-                            <View style={[styles.statusDot, showStopFailure ? styles.statusDotError : trackingActive ? styles.statusDotActive : styles.statusDotInactive]} />
-                            <Text style={[styles.statusText, showStopFailure ? styles.statusTextError : trackingActive ? styles.statusTextActive : styles.statusTextInactive]}>
-                                {isStopping ? 'Deteniendo…' : stopFailed ? 'No se pudo completar la detención' : isStarting ? 'Iniciando…' : isSending ? 'Servicio de ubicación activo' : 'Detenido'}
-                            </Text>
-                        </View>
-
-                        <View style={styles.infoCard}>
-                            <View style={styles.cardHeader}>
-                                <Text style={styles.cardTitle}>Información del viaje</Text>
-                            </View>
-                            <View style={[styles.infoRow, stackInfoRows && styles.infoRowStacked]}>
-                                <Text style={[styles.infoLabel, stackInfoRows && styles.infoLabelStacked]}>Conductor asignado</Text>
-                                <Text style={[styles.infoValue, stackInfoRows && styles.infoValueStacked]}>{driverName || driverDni}</Text>
-                            </View>
-                            <View style={styles.divider} />
-                            <View style={[styles.infoRow, stackInfoRows && styles.infoRowStacked]}>
-                                <Text style={[styles.infoLabel, stackInfoRows && styles.infoLabelStacked]}>Vehículo asignado</Text>
-                                <Text style={[styles.infoValue, stackInfoRows && styles.infoValueStacked, !displayedBusId && styles.infoValueMuted]}>
-                                    {displayedBusId || 'Sin asignación'}
-                                </Text>
-                            </View>
-                        </View>
-
-                        {!displayedBusId && !isSending && (
-                            <Text style={styles.errorText}>
-                                No tienes un bus asignado para hoy. Contacta a la oficina.
-                            </Text>
-                        )}
-
-                        {recoveryFailed && (
-                            <Text style={styles.errorText}>
-                                El envío de ubicación se detuvo y no pudo recuperarse automáticamente. Presiona INICIAR para reintentar.
-                            </Text>
-                        )}
-
-                        {hasTrackingControls ? (
-                            <Pressable
-                                onPress={stopProcess}
-                                style={styles.btnStop}
-                                accessibilityLabel="DETENER RECORRIDO"
-                            >
-                                <MaterialCommunityIcons name="stop" size={20} color={COLORS.white} style={styles.btnIcon} accessible={false} />
-                                <Text style={styles.btnText}>DETENER RECORRIDO</Text>
-                            </Pressable>
-                        ) : (
-                            <>
-                                <Pressable
-                                    onPress={startProcess}
-                                    style={styles.btnStart}
-                                    accessibilityLabel="INICIAR RECORRIDO"
-                                >
-                                    <MaterialCommunityIcons name="play" size={20} color="#06283D" style={styles.btnIcon} accessible={false} />
-                                    <Text style={[styles.btnText, styles.btnTextStart]}>INICIAR RECORRIDO</Text>
-                                </Pressable>
-
-                                <Pressable
-                                    onPress={handleLogout}
-                                    style={styles.btnLogout}
-                                    accessibilityLabel="CERRAR SESIÓN"
-                                >
-                                    <MaterialCommunityIcons name="logout" size={20} color={COLORS.textMuted} style={styles.btnIcon} accessible={false} />
-                                    <Text style={styles.btnLogoutText}>CERRAR SESIÓN</Text>
-                                </Pressable>
-                            </>
-                        )}
-
-                        <View style={styles.debugSection}>
-                            <View style={styles.debugCard}>
-                                <Pressable
-                                    accessibilityRole="button"
-                                    accessibilityLabel={showDebug ? 'Ocultar registros' : 'Mostrar registros'}
-                                    accessibilityState={{expanded: showDebug}}
-                                    onPress={() => {
-                                        if (showDebug) setPausedLogs(null);
-                                        setShowDebug(!showDebug);
-                                    }}
-                                    style={styles.debugToggle}
-                                >
-                                    <Text style={styles.debugToggleText}>
-                                        {showDebug ? 'Ocultar registros' : 'Mostrar registros'}
-                                    </Text>
-                                    <MaterialCommunityIcons name={showDebug ? 'chevron-up' : 'chevron-down'} size={20} color={COLORS.textMuted} style={styles.debugChevron} accessible={false} />
-                                </Pressable>
-
-                                {showDebug && (
-                                    <View style={styles.debugContainer}>
-                                        <Pressable
-                                            accessibilityRole="button"
-                                            onPress={() => setPausedLogs(pausedLogs === null ? [...logs] : null)}
-                                            style={styles.debugReadingToggle}
-                                        >
-                                            <Text style={styles.debugToggleText}>
-                                                {pausedLogs === null ? 'Pausar para leer' : 'Ver mensajes recientes'}
-                                            </Text>
-                                        </Pressable>
-                                        {pausedLogs !== null && (
-                                            <Text style={styles.debugHistoryNote}>
-                                                Vista pausada; los eventos siguen llegando.
-                                            </Text>
-                                        )}
-                                        {(pausedLogs ?? logs).length === 0 ? (
-                                            <Text style={styles.debugEmptyText}>
-                                                Todavía no hay eventos registrados.
-                                            </Text>
-                                        ) : (
-                                            [...(pausedLogs ?? logs)].reverse().map(log => (
-                                                <View key={log.id} style={[
-                                                    styles.logEntry,
-                                                    log.type === 'error'   ? styles.logEntryError :
-                                                    log.type === 'warning' ? styles.logEntryWarning :
-                                                    log.type === 'success' ? styles.logEntrySuccess :
-                                                                             styles.logEntryInfo
-                                                ]}>
-                                                    <Text style={[
-                                                        styles.logText,
-                                                        log.type === 'error'   ? styles.logTextError :
-                                                        log.type === 'warning' ? styles.logTextWarning :
-                                                        log.type === 'success' ? styles.logTextSuccess :
-                                                                                 styles.logTextInfo
-                                                    ]}>
-                                                        {log.t}
-                                                    </Text>
-                                                </View>
-                                            ))
-                                        )}
-                                    </View>
-                                )}
-                            </View>
-                        </View>
-                    </>
-                )}
-            </ScrollView>
-        </View>
+                        <Pressable onPress={technical.onLock} style={[styles.btnLogout, styles.technicalLock]} accessibilityLabel="BLOQUEAR APP">
+                            <MaterialCommunityIcons name="lock-outline" size={20} color={COLORS.textMuted} style={styles.btnIcon} accessible={false} />
+                            <Text style={styles.btnLogoutText}>BLOQUEAR APP</Text>
+                        </Pressable>
+                    </> : null}
+                </View>
+            </View>
     );
 };
 
 const styles = StyleSheet.create({
+    technicalLayout: {flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 24, backgroundColor: COLORS.surface},
+    technicalDrivers: {flexShrink: 1, minHeight: 0},
+    technicalActions: {paddingTop: 12},
+    technicalStart: {minHeight: 72},
+    technicalLock: {minHeight: 56},
+    operatingPlate: {
+        fontFamily: TYPOGRAPHY.primary.bold,
+        fontSize: 30,
+        color: COLORS.textTitle,
+        textAlign: 'center',
+        marginBottom: 20,
+    },
+    btnStopSecondary: {
+        alignSelf: 'center',
+        minHeight: 52,
+        paddingHorizontal: 22,
+        paddingVertical: 12,
+        marginTop: 20,
+        backgroundColor: COLORS.white,
+        borderWidth: 1,
+        borderColor: COLORS.danger,
+        elevation: 0,
+    },
+    btnStopSecondaryText: {fontFamily: TYPOGRAPHY.primary.bold, fontSize: 16, color: COLORS.danger},
     container: {
         flex: 1,
         backgroundColor: COLORS.surface,

@@ -4,6 +4,7 @@ import TestRenderer, {act} from 'react-test-renderer';
 import BackgroundJob from 'react-native-background-actions';
 import Geolocation from '@react-native-community/geolocation';
 import {SendCoordinates} from '../src/screen/SendCoordinates';
+jest.mock('../src/screen/MonthlyDrivers', () => ({MonthlyDrivers: () => null}));
 
 const mockNative = {start: jest.fn(), stop: jest.fn()};
 const mockRef = jest.fn();
@@ -24,7 +25,7 @@ jest.mock('@react-native-firebase/crashlytics', () => ({
   __esModule: true, default: () => ({recordError: mockRecordError}),
 }));
 jest.mock('@react-native-firebase/auth', () => ({
-  __esModule: true, default: () => ({signOut: jest.fn()}),
+  __esModule: true, default: () => ({currentUser: {uid: 'pilot'}, signOut: jest.fn()}),
 }));
 jest.mock('@react-native-community/geolocation', () => ({
   __esModule: true,
@@ -96,7 +97,7 @@ describe('I07 Paso 3: cierre local, servicio Firebase real y orden de escrituras
   const remount = async () => {
     await act(async () => { renderer.unmount(); });
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni="12345678" />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'AHK-459', resolveStart: async () => ({busId: 'AHK-459', offline: false}), onLock: jest.fn()}} />);
     });
     if (hasText('DETENER RECORRIDO')) { lastStop = action('DETENER RECORRIDO'); }
   };
@@ -144,7 +145,7 @@ describe('I07 Paso 3: cierre local, servicio Firebase real y orden de escrituras
     jest.spyOn(console, 'error').mockImplementation(() => {});
     emit = jest.spyOn(DeviceEventEmitter, 'emit');
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni="12345678" />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'AHK-459', resolveStart: async () => ({busId: 'AHK-459', offline: false}), onLock: jest.fn()}} />);
     });
   }, 15000);
 
@@ -160,6 +161,37 @@ describe('I07 Paso 3: cierre local, servicio Firebase real y orden de escrituras
     jest.clearAllTimers();
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  it('R07 conserva la placa al cambiar la selección de CENTRAL y usa la nueva solo en el siguiente inicio', async () => {
+    let resolveDirectory!: (error: Error) => void;
+    const previousRef = mockRef.getMockImplementation()!;
+    mockRef.mockImplementation(path => path.startsWith('/directorioMensualPiloto/') ? {
+      on: (_event: string, listener: () => void, error: (reason: Error) => void) => { resolveDirectory = error; return listener; },
+      off: jest.fn(),
+    } : previousRef(path));
+    mockRef.mockClear();
+    const resolveStart = jest.fn().mockResolvedValueOnce({busId: 'EAP-439', offline: false})
+      .mockResolvedValueOnce({busId: 'T04-202', offline: false});
+    const render = (busId: string) => <SendCoordinates technical={{uid: 'pilot', busId, resolveStart, onLock: jest.fn()}} />;
+    await act(async () => renderer.update(render('EAP-439')));
+    await active(); // No hay respuesta del directorio ni conductor seleccionado.
+    expect(hasText('BLOQUEAR APP')).toBe(false);
+    await act(async () => { resolveDirectory(new Error('Sin nombres')); renderer.update(render('T04-202')); });
+    expect(hasText('EAP-439')).toBe(true);
+    expect(hasText('No se pudieron cargar los nombres.')).toBe(false);
+    const nativeStop = wait();
+    mockNative.stop.mockReturnValueOnce(nativeStop.promise);
+    const stopping = await stop();
+    expect(hasText('BLOQUEAR APP')).toBe(false);
+    await act(async () => { nativeStop.resolve(); await stopping.operation; });
+    expect(hasText('BLOQUEAR APP')).toBe(true);
+    expect(hasText('T04-202')).toBe(true);
+    await active();
+    expect(mockUpdate.mock.calls.map(([path, payload]) => [path, payload.isActive])).toEqual([
+      ['/ubicacion_buses/EAP-439', true], ['/ubicacion_buses/EAP-439', false], ['/ubicacion_buses/T04-202', true],
+    ]);
+    expect(mockRef.mock.calls.some(([path]) => path.startsWith('/asignaciones') || path.startsWith('/choferes'))).toBe(false);
   });
 
   it('finaliza localmente con Firebase pendiente, libera INICIAR y no reactiva el watchdog', async () => {
@@ -463,7 +495,7 @@ describe('I07 Paso 3: cierre local, servicio Firebase real y orden de escrituras
     await act(async () => { renderer.unmount(); });
     await act(async () => { recoveryStop.resolve(); await stopping.operation; });
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni="12345678" />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'AHK-459', resolveStart: async () => ({busId: 'AHK-459', offline: false}), onLock: jest.fn()}} />);
     });
     expect(hasText('Detenido')).toBe(true);
     await act(async () => { await jest.advanceTimersByTimeAsync(90000); });

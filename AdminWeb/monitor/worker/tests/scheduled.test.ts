@@ -27,15 +27,16 @@ function env(overrides: Partial<Env> = {}): Env {
   return {
     PULSO_LOCAL_ONLY: 'true', PULSO_MEMORY: 'd1-local', PULSO_DB: db,
     RTDB_MODE: 'local-authenticated', RTDB_ORIGIN: 'http://127.0.0.1:9000',
-    RTDB_NAMESPACE: 'demo-pulso-scheduled', BUS_ID: 'SCHEDULED-TEST',
+    RTDB_NAMESPACE: 'demo-pulso-scheduled',
     PUBLICATION_STALE_AFTER_MS: '180000', RECOVERY_CONFIRMATIONS_REQUIRED: '2',
     MAX_FUTURE_SKEW_MS: '5000', READ_TIMEOUT_MS: '1000', ...overrides,
   };
 }
 const active = (at: number) => ({ isActive: true, timestamp: at, latitude: -12, longitude: -77 });
 const auth = { getIdToken: async () => 'PRIVATE_TEST_TOKEN' };
+const single = (result: Awaited<ReturnType<typeof runScheduledCheck>>) => result.buses[0]!;
 const dependencies = (at: number, data: unknown) => ({
-  auth, now: () => at, fetchImpl: async () => new Response(JSON.stringify(data)),
+  auth, now: () => at, fetchImpl: async () => new Response(JSON.stringify({ 'SCHEDULED-TEST': data })),
 });
 const tick = (minute: number, data: unknown = active(NOW + minute * MINUTE)) =>
   runScheduledCheck(env(), dependencies(NOW + minute * MINUTE, data));
@@ -47,7 +48,7 @@ async function incidents() {
   return (await db.prepare('SELECT * FROM tracking_incidents ORDER BY opened_at, kind').all()).results;
 }
 async function snapshot() {
-  return JSON.stringify(await Promise.all(['tracking_state', 'tracking_observations', 'tracking_incidents']
+  return JSON.stringify(await Promise.all(['tracking_state', 'tracking_observations', 'tracking_incidents', 'service_checks']
     .map(async table => (await db.prepare(`SELECT * FROM ${table}`).all()).results)));
 }
 const memoryFailure = (code: string) => (error: unknown) => error instanceof MemoryError && error.code === code;
@@ -57,13 +58,13 @@ before(async () => {
   await mkdir(parent, { recursive: true });
   scratch = await mkdtemp(path.join(parent, 'pulso-scheduled-'));
   await open();
-  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql']) {
+  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql']) {
     const sql = await readFile(path.join(root, 'migrations', name), 'utf8');
     await db.batch(sql.split(';').map(part => part.trim()).filter(Boolean).map(part => db.prepare(part)));
   }
 });
 beforeEach(async () => {
-  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state'].map(table => db.prepare(`DELETE FROM ${table}`)));
+  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks'].map(table => db.prepare(`DELETE FROM ${table}`)));
 });
 after(async () => {
   await proxy?.dispose();
@@ -82,10 +83,10 @@ describe('comprobaciones programadas con D1 real y Firebase simulado', () => {
     const opened = (await incidents())[0];
     assert.equal(opened.kind, 'tracking-interrupted');
     assert.equal(opened.check_count, 2);
-    assert.equal((await tick(6)).evaluation.recoveryState, 'pending');
-    assert.equal((await tick(7, active(NOW + 6 * MINUTE))).evaluation.recoveryValidObservations, 1);
+    assert.equal(single(await tick(6)).evaluation.recoveryState, 'pending');
+    assert.equal(single(await tick(7, active(NOW + 6 * MINUTE))).evaluation.recoveryValidObservations, 1);
     assert.equal((await incidents())[0].closed_at, null);
-    assert.equal((await tick(8)).evaluation.recoveryState, 'confirmed');
+    assert.equal(single(await tick(8)).evaluation.recoveryState, 'confirmed');
     const closed = await incidents();
     assert.equal(closed.length, 1);
     assert.equal(closed[0].incident_id, opened.incident_id);
@@ -114,7 +115,7 @@ describe('comprobaciones programadas con D1 real y Firebase simulado', () => {
 
   it('una caída de fuente se persiste y su regreso no oculta un seguimiento desactualizado', async () => {
     await tick(0);
-    assert.equal((await outage(1)).source.error, 'network-error');
+    assert.equal(single(await outage(1)).source.error, 'network-error');
     await outage(2);
     assert.equal((await incidents()).length, 1);
     assert.equal((await incidents())[0].check_count, 2);
@@ -132,8 +133,8 @@ describe('comprobaciones programadas con D1 real y Firebase simulado', () => {
     const failed = await runScheduledCheck(env({ READ_TIMEOUT_MS: '10' }), {
       auth, now: () => NOW + MINUTE, fetchImpl: () => new Promise<Response>(() => {}),
     });
-    assert.equal(failed.source.error, 'timeout');
-    assert.equal(failed.continuity, 'persisted');
+    assert.equal(single(failed).source.error, 'timeout');
+    assert.equal(single(failed).continuity, 'persisted');
     await tick(2);
     assert.equal((await incidents())[0].close_reason, 'source-accessible');
   });
@@ -142,8 +143,8 @@ describe('comprobaciones programadas con D1 real y Firebase simulado', () => {
     await readAndEvaluate(env(), dependencies(NOW, active(NOW)));
     await tick(4, active(NOW));
     const manual = await readAndEvaluate(env(), dependencies(NOW + 5 * MINUTE, active(NOW + 5 * MINUTE)));
-    assert.equal(manual.evaluation.recoveryState, 'pending');
-    assert.equal((await tick(6)).evaluation.recoveryState, 'confirmed');
+    assert.equal(single(manual).evaluation.recoveryState, 'pending');
+    assert.equal(single(await tick(6)).evaluation.recoveryState, 'confirmed');
     assert.equal((await incidents()).length, 1);
     assert.equal((await incidents())[0].close_reason, 'publications-recovered');
   });
@@ -156,7 +157,7 @@ describe('comprobaciones programadas con D1 real y Firebase simulado', () => {
     const deps = { auth, now: () => NOW + 4 * MINUTE, fetchImpl: async () => {
       if (++waiting === 2) release();
       await barrier;
-      return new Response(JSON.stringify(active(NOW)));
+      return Response.json({ 'SCHEDULED-TEST': active(NOW) });
     } };
     const results = await Promise.allSettled([runScheduledCheck(env(), deps), readAndEvaluate(env(), deps)]);
     assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
@@ -173,12 +174,12 @@ describe('comprobaciones programadas con D1 real y Firebase simulado', () => {
     await proxy.dispose();
     await open();
     const result = await tick(2);
-    assert.equal(result.memory?.revision, 3);
+    assert.equal(single(result).memory?.revision, 3);
     assert.equal((await incidents())[0].incident_id, id);
     assert.equal((await incidents())[0].close_reason, 'source-accessible');
   });
 
-  it('exige D1 y prohíbe el destino operativo antes de consultar la red', async () => {
+  it('exige D1 y valida el destino antes de consultar la red', async () => {
     for (const overrides of [{ PULSO_MEMORY: 'off' }, { PULSO_DB: undefined }]) {
       await assert.rejects(runScheduledCheck(env(overrides), {
         fetchImpl: async () => assert.fail('No network allowed'),
@@ -186,7 +187,7 @@ describe('comprobaciones programadas con D1 real y Firebase simulado', () => {
     }
     await assert.rejects(runScheduledCheck(env({ RTDB_MODE: 'operative-public' }), {
       fetchImpl: async () => assert.fail('No production allowed'),
-    }), { message: 'operative-manual-only' });
+    }), /Invalid local RTDB configuration/);
     await assert.rejects(runScheduledCheck(env({ PULSO_LOCAL_ONLY: 'false' }), {
       fetchImpl: async () => assert.fail('No network allowed'),
     }), /Invalid local/);
@@ -215,14 +216,14 @@ describe('comprobaciones programadas con D1 real y Firebase simulado', () => {
     let calls = 0;
     const source = createServer((request, response) => {
       calls++;
-      assert.equal(new URL(request.url!, 'http://localhost').pathname, '/ubicacion_buses/RUNTIME-TEST.json');
+      assert.equal(new URL(request.url!, 'http://localhost').pathname, '/ubicacion_buses.json');
       response.writeHead(status, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify(status === 200 ? active(Date.now()) : { error: 'simulated' }));
+      response.end(JSON.stringify(status === 200 ? { 'RUNTIME-TEST': active(Date.now()) } : { error: 'simulated' }));
     });
     await new Promise<void>(resolve => source.listen(0, '127.0.0.1', resolve));
     const address = source.address();
     assert.ok(address && typeof address !== 'string');
-    const vars = env({ PULSO_DB: undefined, RTDB_ORIGIN: `http://127.0.0.1:${address.port}`, BUS_ID: 'RUNTIME-TEST' });
+    const vars = env({ PULSO_DB: undefined, RTDB_ORIGIN: `http://127.0.0.1:${address.port}` });
     const { PULSO_DB: _db, ...runtimeVars } = vars;
     const harness = createTestHarness({ workers: [{ config: {
       name: 'pulso-scheduled-test', main: path.join(root, 'src/index.ts'), compatibility_date: '2026-11-12',
@@ -246,8 +247,8 @@ describe('comprobaciones programadas con D1 real y Firebase simulado', () => {
       status = 200;
       const manual = await runtime.fetch('http://127.0.0.1/evaluate', { headers: { 'X-Pulso-Local': '1' } });
       assert.equal(manual.status, 200);
-      const report = await manual.json() as { memory: { revision: number } };
-      assert.equal(report.memory.revision, 3);
+      const report = await manual.json() as Awaited<ReturnType<typeof runScheduledCheck>>;
+      assert.equal(single(report).memory?.revision, 3);
       assert.equal((await runtimeDb.prepare('SELECT close_reason FROM tracking_incidents').first())?.close_reason, 'source-accessible');
       assert.equal(calls, 3);
       await runtimeDb.prepare('UPDATE tracking_state SET state_version = 999').run();

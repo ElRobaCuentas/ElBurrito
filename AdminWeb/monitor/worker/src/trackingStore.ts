@@ -37,8 +37,11 @@ const priorKeys = [
   'lastGpsFixTimestamp', 'lastLatitude', 'lastLongitude',
 ] as const;
 
-export function keyForTarget(target: RtdbTarget): TrackingKey {
-  return { sourceKey: JSON.stringify([target.mode ?? 'local-authenticated', new URL(target.origin).origin, target.namespace]), busId: target.busId };
+export function sourceKeyFor(target: RtdbTarget): string {
+  return JSON.stringify([target.mode ?? 'local-authenticated', new URL(target.origin).origin, target.namespace]);
+}
+export function keyForBus(target: RtdbTarget, busId: string): TrackingKey {
+  return { sourceKey: sourceKeyFor(target), busId };
 }
 function configJson(config: TrackingEvaluationConfig): string {
   return JSON.stringify({
@@ -77,12 +80,7 @@ function decodePrior(text: unknown): PriorTrackingState {
   return state as unknown as PriorTrackingState;
 }
 
-export async function loadTrackingState(db: D1Database, key: TrackingKey, config: TrackingEvaluationConfig): Promise<TrackingSnapshot | null> {
-  let row: Record<string, unknown> | null;
-  try {
-    row = await db.prepare('SELECT * FROM tracking_state WHERE source_key = ? AND bus_id = ?').bind(key.sourceKey, key.busId).first();
-  } catch { throw new MemoryError('memory-read-failed'); }
-  if (row === null) return null;
+function decodeTrackingRow(row: Record<string, unknown>, config: TrackingEvaluationConfig): TrackingSnapshot {
   try {
     if (row.state_version !== STATE_VERSION || row.config_json !== configJson(config)) throw new MemoryError('memory-state-incompatible');
     if (!Number.isSafeInteger(row.revision) || Number(row.revision) < 1 ||
@@ -104,6 +102,95 @@ export async function loadTrackingState(db: D1Database, key: TrackingKey, config
     if (error instanceof MemoryError) throw error;
     throw new MemoryError('memory-state-invalid');
   }
+}
+
+export async function loadTrackingState(db: D1Database, key: TrackingKey, config: TrackingEvaluationConfig): Promise<TrackingSnapshot | null> {
+  let row: Record<string, unknown> | null;
+  try {
+    row = await db.prepare('SELECT * FROM tracking_state WHERE source_key = ? AND bus_id = ?').bind(key.sourceKey, key.busId).first();
+  } catch { throw new MemoryError('memory-read-failed'); }
+  if (row === null) return null;
+  return decodeTrackingRow(row, config);
+}
+
+export async function loadTrackingStates(db: D1Database, sourceKey: string, config: TrackingEvaluationConfig): Promise<Map<string, TrackingSnapshot>> {
+  let rows: Record<string, unknown>[];
+  try {
+    rows = (await db.prepare('SELECT * FROM tracking_state WHERE source_key = ?').bind(sourceKey).all()).results;
+  } catch { throw new MemoryError('memory-read-failed'); }
+  const states = new Map<string, TrackingSnapshot>();
+  for (const row of rows) {
+    if (typeof row.bus_id !== 'string' || !row.bus_id || states.has(row.bus_id)) throw new MemoryError('memory-state-invalid');
+    states.set(row.bus_id, decodeTrackingRow(row, config));
+  }
+  return states;
+}
+
+export async function loadOpenIncidentBuses(db: D1Database, sourceKey: string): Promise<string[]> {
+  let rows: Record<string, unknown>[];
+  try {
+    rows = (await db.prepare('SELECT DISTINCT bus_id FROM tracking_incidents WHERE source_key = ? AND closed_at IS NULL')
+      .bind(sourceKey).all()).results;
+  } catch { throw new MemoryError('memory-read-failed'); }
+  return rows.map(row => {
+    if (typeof row.bus_id !== 'string' || !row.bus_id) throw new MemoryError('memory-state-invalid');
+    return row.bus_id;
+  });
+}
+
+export interface ServiceCheck {
+  evaluatedAt: number;
+  status: 'ok' | 'unavailable' | 'invalid';
+  activeBuses: string[];
+  invalidBuses: string[];
+}
+
+export const BUS_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+function decodeBusList(value: unknown): string[] {
+  if (typeof value !== 'string') throw new MemoryError('memory-state-invalid');
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { throw new MemoryError('memory-state-invalid'); }
+  if (!Array.isArray(parsed) || parsed.length > 500) throw new MemoryError('memory-state-invalid');
+  const seen = new Set<string>();
+  for (const item of parsed) {
+    if (typeof item !== 'string' || !BUS_ID_PATTERN.test(item) || seen.has(item)) throw new MemoryError('memory-state-invalid');
+    seen.add(item);
+  }
+  return parsed as string[];
+}
+
+export function decodeServiceCheck(row: Record<string, unknown>): ServiceCheck {
+  if (!Number.isSafeInteger(row.evaluated_at) || Number(row.evaluated_at) <= 0 ||
+    !['ok', 'unavailable', 'invalid'].includes(String(row.source_status))) throw new MemoryError('memory-state-invalid');
+  return {
+    evaluatedAt: Number(row.evaluated_at),
+    status: row.source_status as ServiceCheck['status'],
+    activeBuses: decodeBusList(row.active_buses_json),
+    invalidBuses: decodeBusList(row.invalid_buses_json),
+  };
+}
+
+export async function loadServiceCheck(db: D1Database, sourceKey: string): Promise<ServiceCheck | null> {
+  let row: Record<string, unknown> | null;
+  try {
+    row = await db.prepare('SELECT evaluated_at, source_status, active_buses_json, invalid_buses_json FROM service_checks WHERE source_key = ?')
+      .bind(sourceKey).first();
+  } catch { throw new MemoryError('memory-read-failed'); }
+  if (row === null) return null;
+  return decodeServiceCheck(row);
+}
+
+export async function saveServiceCheck(db: D1Database, sourceKey: string, check: ServiceCheck): Promise<void> {
+  if (!Number.isSafeInteger(check.evaluatedAt) || check.evaluatedAt <= 0) throw new MemoryError('memory-state-invalid');
+  try {
+    await db.prepare(`INSERT INTO service_checks (source_key, evaluated_at, source_status, active_buses_json, invalid_buses_json)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT (source_key) DO UPDATE SET evaluated_at = excluded.evaluated_at,
+        source_status = excluded.source_status, active_buses_json = excluded.active_buses_json,
+        invalid_buses_json = excluded.invalid_buses_json
+        WHERE excluded.evaluated_at >= service_checks.evaluated_at`)
+      .bind(sourceKey, check.evaluatedAt, check.status, JSON.stringify(check.activeBuses), JSON.stringify(check.invalidBuses)).run();
+  } catch { throw new MemoryError('memory-write-failed'); }
 }
 
 export async function saveTrackingCheck(

@@ -4,6 +4,7 @@ import TestRenderer, {act} from 'react-test-renderer';
 import BackgroundJob from 'react-native-background-actions';
 import Geolocation from '@react-native-community/geolocation';
 import {SendCoordinates} from '../src/screen/SendCoordinates';
+jest.mock('../src/screen/MonthlyDrivers', () => ({MonthlyDrivers: () => null}));
 
 const mockRef = jest.fn();
 const mockUpdate = jest.fn();
@@ -19,7 +20,7 @@ jest.mock('@react-native-firebase/crashlytics', () => ({
 }));
 jest.mock('@react-native-firebase/auth', () => ({
   __esModule: true,
-  default: () => ({signOut: jest.fn()}),
+  default: () => ({currentUser: {uid: 'pilot'}, signOut: jest.fn()}),
 }));
 jest.mock('react-native-background-actions', () => ({
   __esModule: true,
@@ -38,8 +39,6 @@ type PositionCallback = (value: typeof position) => Promise<void>;
 describe('I11: privacidad del panel sin alterar los diagnósticos operativos', () => {
   let renderer: ReturnType<typeof TestRenderer.create>;
   let emit: jest.SpyInstance;
-  let profileExists: boolean;
-  let assignmentExists: boolean;
 
   const messages = () => emit.mock.calls
     .filter(([event]) => event === 'PRO_DEBUG_LOG')
@@ -60,7 +59,7 @@ describe('I11: privacidad del panel sin alterar los diagnósticos operativos', (
   };
   const mount = async () => {
     await act(async () => {
-      renderer = TestRenderer.create(<SendCoordinates driverDni={driverDni} />);
+      renderer = TestRenderer.create(<SendCoordinates technical={{uid: 'pilot', busId: 'AHK-459', resolveStart: async () => ({busId: 'AHK-459', offline: false}), onLock: jest.fn()}} />);
     });
   };
   const start = async () => {
@@ -74,27 +73,9 @@ describe('I11: privacidad del panel sin alterar los diagnósticos operativos', (
   beforeEach(() => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-10-30T09:00:00-05:00'));
-    profileExists = true;
-    assignmentExists = true;
     mockUpdate.mockReset().mockResolvedValue(undefined);
     mockRecordError.mockReset();
-    mockRef.mockReset().mockImplementation((path: string) => {
-      if (path === `/choferes/${driverDni}`) {
-        return {once: async () => ({exists: () => profileExists, val: () => name})};
-      }
-      if (path === '/asignaciones') {
-        return {orderByChild: () => ({equalTo: () => ({once: async () => ({
-          exists: () => assignmentExists,
-          forEach: (callback: (child: unknown) => void) => {
-            if (assignmentExists) callback({
-              key: 'asignacion-ficticia',
-              val: () => ({fecha: '2026-10-30', activo: true, busId: 'AHK-459'}),
-            });
-          },
-        })})})};
-      }
-      return {update: mockUpdate};
-    });
+    mockRef.mockReset().mockReturnValue({update: mockUpdate});
     jest.mocked(BackgroundJob.start).mockReset().mockResolvedValue(undefined);
     jest.mocked(BackgroundJob.stop).mockReset().mockResolvedValue(undefined);
     jest.mocked(BackgroundJob.isRunning).mockReturnValue(false);
@@ -117,28 +98,12 @@ describe('I11: privacidad del panel sin alterar los diagnósticos operativos', (
     jest.restoreAllMocks();
   });
 
-  it('identifica al conductor sin imprimir su nombre y conserva el bus asignado', async () => {
-    await mount();
-    expect(messages()).toContainEqual(expect.stringMatching(/\] Conductor identificado$/));
-    expect(messages()).toContainEqual(expect.stringContaining('Bus asignado: AHK-459'));
-    assertNoPersonalData();
-  });
-
-  it('registra perfil no disponible sin imprimir DNI y conserva la consulta de asignación', async () => {
-    profileExists = false;
-    await mount();
-    expect(messages()).toContainEqual(expect.stringMatching(/\] Perfil del conductor no disponible$/));
-    expect(messages()).toContainEqual(expect.stringContaining('Bus asignado: AHK-459'));
-    expect(mockRef).toHaveBeenCalledWith(`/choferes/${driverDni}`);
-    assertNoPersonalData();
-  });
-
   it('inicia sin imprimir el prefijo del DNI y conserva la identidad interna del servicio', async () => {
     await mount();
     await start();
     expect(messages()).toContainEqual(expect.stringMatching(/\] Preparando seguimiento GPS$/));
     expect(jest.mocked(BackgroundJob.start).mock.calls[0][1].parameters).toEqual(
-      expect.objectContaining({uidChofer: driverDni, busId: 'AHK-459'}),
+      expect.objectContaining({uidChofer: 'pilot', busId: 'AHK-459'}),
     );
     expect(messages()).toContainEqual(expect.stringContaining('Servicio Android iniciado · bus AHK-459'));
     assertNoPersonalData();
@@ -163,11 +128,4 @@ describe('I11: privacidad del panel sin alterar los diagnósticos operativos', (
     assertNoPersonalData();
   });
 
-  it('conserva el diagnóstico de asignación ausente', async () => {
-    assignmentExists = false;
-    await mount();
-    expect(messages()).toContainEqual(expect.stringContaining('No tienes un bus asignado'));
-    expect(BackgroundJob.start).not.toHaveBeenCalled();
-    assertNoPersonalData();
-  });
 });
