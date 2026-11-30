@@ -167,7 +167,7 @@ export const CustomDrawer = () => {
         
         <LinearGradient colors={theme.headerGradient} style={styles.header}>
           <Text style={styles.brandText}>EL BURRITO</Text>
-          <Text style={styles.brandSubtext}>by Eventual</Text>
+          <Text style={styles.brandSubtext}>by well.</Text>
         </LinearGradient>
 
         <View style={styles.avatarWrapper}>
