@@ -153,6 +153,7 @@ export const DrawerNavigator = () => {
         headerShown: false,
         drawerStyle: { width: 310, backgroundColor: 'transparent' },
         drawerType: 'front',
+        swipeEnabled: false,
         overlayColor: 'rgba(0,0,0,0.7)',
         unmountOnBlur: false,
         detachInactiveScreens: false,
