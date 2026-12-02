@@ -1,60 +1,98 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  AvatarId,
+  FacultyId,
+  SILHOUETTE_AVATAR,
+  getAvatarGender,
+  getFacultyTagline,
+  normalizeProfile,
+} from '../shared/config/avatars';
 
-export type AvatarId = 'ingeniero' | 'salud' | 'economista' | 'humanidades';
+export type { AvatarId, FacultyId } from '../shared/config/avatars';
 
-
-const SANMARCOS_NICKNAMES: Record<AvatarId, string[]> = {
-  humanidades: ['Poeta Descalzo', 'Revolucionario', 'Eterno Lector', 'Filósofo Andante'],
-  salud: ['Diagnóstico Dudoso', 'Guardia Eterno', 'Anestesia Social', 'Pulso Firme'],
-  ingeniero: ['Maestro del AutoCAD', 'Ingeniebrio', 'Estructuralmente Estable', 'Sin Error 404'],
-  economista: ['Inflacionado', 'PBI en Crecimiento', 'Riesgo País', 'Macro Mind'],
+const resolveNickname = (faculty: FacultyId | null, avatar: AvatarId | null): string | null => {
+  if (!faculty) return null;
+  return getFacultyTagline(faculty, getAvatarGender(avatar));
 };
 
 export interface UserState {
   uuid: string | null;
   username: string | null;
   avatar: AvatarId | null;
-  nickname: string | null; 
-  email: string | null; 
+  faculty: FacultyId | null;
+  nickname: string | null;
+  email: string | null;
   rol: 'estudiante' | null;
-  isLoggedIn: boolean; 
+  isLoggedIn: boolean;
   _hasHydrated: boolean;
-  login: (uuid: string, username: string, avatar: AvatarId, email?: string, rol?: string) => void; 
+  login: (uuid: string, username: string, avatar: string | null, email?: string, rol?: string, faculty?: unknown) => void;
   logout: () => void;
   setAvatar: (avatar: AvatarId) => void;
+  setFaculty: (faculty: FacultyId | null) => void;
+  setAvatarStyle: (avatar: AvatarId, faculty: FacultyId | null) => void;
   setHasHydrated: (state: boolean) => void;
 }
 
 export const useUserStore = create<UserState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       uuid: null,
       username: null,
       avatar: null,
-      nickname: null, 
-      email: null, 
+      faculty: null,
+      nickname: null,
+      email: null,
       rol: null,
-      isLoggedIn: false, 
+      isLoggedIn: false,
       _hasHydrated: false,
 
-      login: (uuid, username, avatar, email, _rol?) => {
-        const nicknames = SANMARCOS_NICKNAMES[avatar];
-        const randomNick = nicknames[Math.floor(Math.random() * nicknames.length)];
-        
-        set({ uuid, username, avatar, email: email ?? null, nickname: randomNick, rol: 'estudiante', isLoggedIn: true });
+      login: (uuid, username, avatar, email, _rol?, faculty?) => {
+        if (!avatar || avatar === SILHOUETTE_AVATAR) {
+          set({
+            uuid,
+            username,
+            avatar: null,
+            faculty: null,
+            email: email ?? null,
+            nickname: null,
+            rol: 'estudiante',
+            isLoggedIn: true,
+          });
+          return;
+        }
+
+        const profile = normalizeProfile(avatar, faculty);
+
+        set({
+          uuid,
+          username,
+          avatar: profile.avatar,
+          faculty: profile.faculty,
+          email: email ?? null,
+          nickname: resolveNickname(profile.faculty, profile.avatar),
+          rol: 'estudiante',
+          isLoggedIn: true,
+        });
       },
 
       logout: () => {
-        set({ uuid: null, username: null, avatar: null, nickname: null, email: null, rol: null, isLoggedIn: false }); 
+        set({ uuid: null, username: null, avatar: null, faculty: null, nickname: null, email: null, rol: null, isLoggedIn: false });
       },
 
       setAvatar: (avatar) => {
-        const nicknames = SANMARCOS_NICKNAMES[avatar];
-        const randomNick = nicknames[Math.floor(Math.random() * nicknames.length)];
-        
-        set({ avatar, nickname: randomNick });
+        const current = get();
+        set({ avatar, nickname: resolveNickname(current.faculty, avatar) });
+      },
+
+      setFaculty: (faculty) => {
+        const current = get();
+        set({ faculty, nickname: resolveNickname(faculty, current.avatar) });
+      },
+
+      setAvatarStyle: (avatar, faculty) => {
+        set({ avatar, faculty, nickname: resolveNickname(faculty, avatar) });
       },
 
       setHasHydrated: (state) => set({ _hasHydrated: state }),
@@ -62,21 +100,31 @@ export const useUserStore = create<UserState>()(
     {
       name: 'burrito-user-storage',
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: (state) => ({ 
-        uuid: state.uuid, 
-        username: state.username, 
+      partialize: (state) => ({
+        uuid: state.uuid,
+        username: state.username,
         avatar: state.avatar,
+        faculty: state.faculty,
         nickname: state.nickname,
         email: state.email,
         rol: state.rol,
-        isLoggedIn: state.isLoggedIn 
+        isLoggedIn: state.isLoggedIn,
       }),
       onRehydrateStorage: () => (state, error) => {
         if (error) {
           console.error("Error al leer el disco duro:", error);
         }
+        const current = state ?? useUserStore.getState();
+        if (current.avatar) {
+          const profile = normalizeProfile(current.avatar, current.faculty);
+          useUserStore.setState({
+            avatar: profile.avatar,
+            faculty: profile.faculty,
+            nickname: resolveNickname(profile.faculty, profile.avatar),
+          });
+        }
         // Pase lo que pase, le decimos a App.tsx que ya terminamos de cargar
-        (state ?? useUserStore.getState()).setHasHydrated(true);
+        current.setHasHydrated(true);
       },
     }
   )

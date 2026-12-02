@@ -25,7 +25,7 @@ import crashlytics from '@react-native-firebase/crashlytics';
 
 import { RootStackParams }                from '../../../app/navigations/StackNavigator';
 import { firebaseDatabase, firebaseAuth } from '../../../shared/config/firebase';
-import { useUserStore, AvatarId }         from '../../../store/userStore';
+import { useUserStore }                   from '../../../store/userStore';
 import { COLORS }                         from '../../../shared/theme/colors';
 import { TYPOGRAPHY }                     from '../../../shared/theme/typography';
 
@@ -69,7 +69,7 @@ export const SignInScreen = () => {
       // FIX C: Analytics no bloquea el login
       try { await analytics().logEvent('sesion_email'); } catch {}
 
-      login(uid, data.nombre, data.avatar as AvatarId, data.email, data.rol);
+      login(uid, data.nombre, data.avatar, data.email, data.rol, data.facultad);
 
     } catch (error: any) {
       // FIX red: sin internet da mensaje claro
@@ -112,7 +112,7 @@ export const SignInScreen = () => {
         // FIX C: Analytics no bloquea el login
         try { await analytics().logEvent('sesion_google'); } catch {}
 
-        login(uid, data.nombre, data.avatar as AvatarId, data.email ?? result.user.email ?? '', data.rol);
+        login(uid, data.nombre, data.avatar, data.email ?? result.user.email ?? '', data.rol, data.facultad);
       } else {
         navigation.navigate('AvatarPickerScreen', {
           uid,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -11,15 +11,10 @@ import {
   Image,
   ActivityIndicator,
   Alert,
-  useWindowDimensions,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
-import Animated, {
-  FadeInDown, FadeInUp,
-  useSharedValue, useAnimatedStyle,
-  withRepeat, withSequence, withTiming,
-} from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import auth from '@react-native-firebase/auth';
@@ -29,23 +24,16 @@ import analytics from '@react-native-firebase/analytics';
 
 import { RootStackParams }                from '../../../app/navigations/StackNavigator';
 import { firebaseDatabase, firebaseAuth } from '../../../shared/config/firebase';
-import { useUserStore, AvatarId }         from '../../../store/userStore';
+import { useUserStore }                   from '../../../store/userStore';
 import { COLORS }                         from '../../../shared/theme/colors';
 import { TYPOGRAPHY }                     from '../../../shared/theme/typography';
+import { SILHOUETTE_AVATAR }              from '../../../shared/config/avatars';
 
 type NavProp = StackNavigationProp<RootStackParams, 'SignUpScreen'>;
-
-const AVATARES = [
-  { id: 'ingeniero',   label: 'INGENIERÍA',           url: require('../../../assets/INGENIERO.png'),  color: '#FF5757' },
-  { id: 'economista',  label: 'CIENCIAS ECONÓMICAS',  url: require('../../../assets/ECONOMISTA.png'), color: '#FFBD59' },
-  { id: 'salud',       label: 'CIENCIAS DE LA SALUD', url: require('../../../assets/SALUD.png'),      color: '#8C52FF' },
-  { id: 'humanidades', label: 'HUMANIDADES',           url: require('../../../assets/HUMANIDADES.png'),color: '#5CE1E6' },
-];
 
 export const SignUpScreen = () => {
   const navigation = useNavigation<NavProp>();
   const insets     = useSafeAreaInsets();
-  const { width: screenWidth } = useWindowDimensions();
   const { login }  = useUserStore();
 
   const [username,   setUsername]   = useState('');
@@ -54,27 +42,8 @@ export const SignUpScreen = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPass,        setShowPass]        = useState(false);
   const [showConfirmPass, setShowConfirmPass] = useState(false);
-  const [selectedId,      setSelectedId]      = useState<string | null>(null);
   const [loading,    setLoading]    = useState(false);
   const [googleLoad, setGoogleLoad] = useState(false);
-
-  // ── Breathing animation ───────────────────────────────────────────────────
-  const breathing = useSharedValue(1);
-  useEffect(() => {
-    breathing.value = withRepeat(
-      withSequence(
-        withTiming(1.03, { duration: 2000 }),
-        withTiming(1,    { duration: 2000 }),
-      ),
-      -1, true,
-    );
-  }, []);
-  const breathingStyle = useAnimatedStyle(() => ({ transform: [{ scale: breathing.value }] }));
-
-  const horizontalPadding = 24;
-  const gap                = 16;
-  const avatarWrapperWidth = (screenWidth - horizontalPadding * 2 - gap) / 2;
-  const circleSize         = avatarWrapperWidth * 0.78;
 
   // ─── REGISTRO EMAIL / PASSWORD ────────────────────────────────────────────
   const handleRegister = async () => {
@@ -83,7 +52,6 @@ export const SignUpScreen = () => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { Alert.alert('Correo inválido', 'Ingresa un correo con formato válido.'); return; }
     if (password.length < 6)         { Alert.alert('Contraseña débil', 'Mínimo 6 caracteres.'); return; }
     if (password !== confirmPassword){ Alert.alert('Contraseñas no coinciden', 'Repite tu contraseña.'); return; }
-    if (!selectedId)                 { Alert.alert('Sin avatar', 'Elige tu facultad primero.'); return; }
 
     setLoading(true);
     try {
@@ -92,7 +60,7 @@ export const SignUpScreen = () => {
 
       await firebaseDatabase.ref(`/usuarios/${uid}`).set({
         nombre:         username.trim(),
-        avatar:         selectedId,
+        avatar:         SILHOUETTE_AVATAR,
         email:          email.trim(),
         rol:          'estudiante', //Siempre estudiante. La autorización admin depende de /administradores/{auth.uid} (ADR-017). No existe rol admin operativo.
         ultimaConexion: database.ServerValue.TIMESTAMP,
@@ -101,7 +69,7 @@ export const SignUpScreen = () => {
       // FIX C: Analytics no bloquea el registro
       try { await analytics().logEvent('sesion_email'); } catch {}
 
-      login(uid, username.trim(), selectedId as AvatarId, email.trim(), 'estudiante');
+      login(uid, username.trim(), SILHOUETTE_AVATAR, email.trim(), 'estudiante', null);
 
     } catch (error: any) {
       // FIX red: sin internet da mensaje claro
@@ -145,9 +113,9 @@ export const SignUpScreen = () => {
         // FIX C: Analytics no bloquea el login
         try { await analytics().logEvent('sesion_google'); } catch {}
 
-        login(uid, data.nombre, data.avatar as AvatarId, data.email ?? result.user.email ?? '', data.rol );
+        login(uid, data.nombre, data.avatar, data.email ?? result.user.email ?? '', data.rol, data.facultad);
       } else {
-        // Cuenta nueva — va a elegir facultad y nombre
+        // Cuenta nueva — va a confirmar su nombre
         navigation.navigate('AvatarPickerScreen', {
           uid,
           displayName: result.user.displayName ?? 'Sanmarquino',
@@ -251,57 +219,6 @@ export const SignUpScreen = () => {
             </View>
           </Animated.View>
 
-          <Animated.View style={styles.avatarSection}>
-            <Text style={styles.avatarSectionTitle}>ELIGE TU AVATAR</Text>
-            <View style={[styles.avatarGrid, { gap }]}>
-              {AVATARES.map((item) => {
-                const isSelected = selectedId === item.id;
-                return (
-                  <Animated.View key={item.id} style={[{ width: avatarWrapperWidth }, breathingStyle]}>
-                    <TouchableOpacity
-                      activeOpacity={0.8}
-                      onPress={() => setSelectedId(item.id)}
-                      style={[
-                        styles.avatarButton,
-                        isSelected && { borderColor: item.color, borderWidth: 2.5 },
-                      ]}
-                    >
-                      <View style={[
-                        styles.circle,
-                        {
-                          width: circleSize,
-                          height: circleSize,
-                          borderRadius: circleSize / 2,
-                          backgroundColor: isSelected ? item.color + '40' : item.color + '22',
-                          overflow: 'hidden',
-                        },
-                      ]}>
-                        <Image
-                          source={item.url}
-                          style={{ width: circleSize, height: circleSize, borderRadius: circleSize / 2 }}
-                          resizeMode="cover"
-                        />
-                      </View>
-
-                      <Text style={[
-                        styles.avatarLabel,
-                        isSelected && { color: item.color, fontFamily: TYPOGRAPHY.primary.bold },
-                      ]}>
-                        {item.label}
-                      </Text>
-
-                      {isSelected && (
-                        <View style={[styles.checkBadge, { backgroundColor: item.color }]}>
-                          <Icon name="check" size={10} color="#FFF" />
-                        </View>
-                      )}
-                    </TouchableOpacity>
-                  </Animated.View>
-                );
-              })}
-            </View>
-          </Animated.View>
-
           <Animated.View style={styles.actionsWrapper}>
             <TouchableOpacity
               style={[styles.btnRegister, loading && styles.btnDisabled]}
@@ -388,41 +305,6 @@ const styles = StyleSheet.create({
     bottom: 0,
     justifyContent: 'center',
     padding: 6,
-  },
-
-  avatarSection:      { marginTop: 28 },
-  avatarSectionTitle: {
-    fontSize: 13,
-    fontFamily: TYPOGRAPHY.primary.bold,
-    color: '#1A1A1A',
-    letterSpacing: 1.2,
-    marginBottom: 16,
-  },
-  avatarGrid:   { flexDirection: 'row', flexWrap: 'wrap' },
-  avatarButton: {
-    alignItems: 'center',
-    borderRadius: 18,
-    padding: 8,
-    marginBottom: 8,
-  },
-  circle: { justifyContent: 'center', alignItems: 'center' },
-  avatarLabel: {
-    marginTop: 8,
-    fontSize: 10,
-    fontFamily: TYPOGRAPHY.primary.semiBold,
-    color: '#888',
-    textAlign: 'center',
-    letterSpacing: 0.5,
-  },
-  checkBadge: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
 
   actionsWrapper: { marginTop: 24, gap: 14 },

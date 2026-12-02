@@ -252,7 +252,7 @@ de la app; la evolución está documentada en ADR-025 y en el historial de
 
 | Store | Persistencia | Propósito |
 |-------|-------------|-----------|
-| `userStore` | Zustand persist + AsyncStorage | uuid, username, avatar, nickname, email, rol (`'estudiante' \| null`), isLoggedIn |
+| `userStore` | Zustand persist + AsyncStorage | uuid, username, avatar, faculty, nickname, email, rol (`'estudiante' \| null`), isLoggedIn |
 | `themeStore` | AsyncStorage manual | isDarkMode |
 | `mapStore` | Efímera | command (center) |
 | `burritoLocationStore` | Efímera | locations, busMovementStates, movementDisplacements, movementMemory, isConnecting, connectionError, startTracking/stopTracking |
