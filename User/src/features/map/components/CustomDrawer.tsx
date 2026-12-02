@@ -25,6 +25,7 @@ import { useNavigation } from '@react-navigation/native';
 import { getFaculty } from '../../../shared/config/avatars';
 import { AvatarOptionsSheet } from '../../auth/components/AvatarOptionsSheet';
 import { AvatarPreview } from '../../auth/components/AvatarPreview';
+import { BusSkinSheet } from '../../auth/components/BusSkinSheet';
 
 const { width } = Dimensions.get('window');
 const DRAWER_WIDTH = width * 0.72;
@@ -32,10 +33,11 @@ const DRAWER_WIDTH = width * 0.72;
 export const CustomDrawer = () => {
   const navigation = useNavigation<any>();
   const { isOpen, closeDrawer } = useDrawerStore() as any;
-  const { username, avatar, faculty, email, logout, nickname, setAvatarStyle } = useUserStore();
+  const { username, avatar, faculty, busSkin, email, logout, nickname, setAvatarStyle, setBusSkin } = useUserStore();
   const { isDarkMode, toggleTheme } = useThemeStore() as any; 
 
   const [avatarSheet,   setAvatarSheet]   = useState(false);
+  const [busSkinSheet,  setBusSkinSheet]  = useState(false);
   const [modalVisible,  setModalVisible]  = useState(false);
   const [rating,        setRating]        = useState(0);
   const [feedback,      setFeedback]      = useState('');
@@ -67,6 +69,7 @@ export const CustomDrawer = () => {
       translateX.value      = withSpring(-DRAWER_WIDTH - 50, { damping: 20, stiffness: 150 });
       backdropOpacity.value = withTiming(0, { duration: 300 });
       setAvatarSheet(false);
+      setBusSkinSheet(false);
     }
   }, [isOpen]);
 
@@ -223,6 +226,18 @@ export const CustomDrawer = () => {
               <Icon name="chevron-right" size={22} color={COLORS.primary} />
             </TouchableOpacity>
 
+            <View style={styles.menuDivider} />
+
+            <TouchableOpacity style={styles.menuItemSpace} onPress={() => setBusSkinSheet(true)}>
+              <View style={styles.row}>
+                <View style={[styles.iconCircle, { backgroundColor: COLORS.primary + '15' }]}>
+                  <Icon name="bus" size={20} color={COLORS.primary} />
+                </View>
+                <Text style={[styles.menuText, { color: theme.text }]}>Personaliza "El Burrito"</Text>
+              </View>
+              <Icon name="chevron-right" size={22} color={COLORS.primary} />
+            </TouchableOpacity>
+
           </Animated.View>
 
 
@@ -316,6 +331,17 @@ export const CustomDrawer = () => {
         }}
         onClose={() => setAvatarSheet(false)}
       />
+
+      <BusSkinSheet
+        visible={busSkinSheet}
+        selected={busSkin}
+        dark={isDarkMode}
+        onSave={(nextSkin) => {
+          analytics().logEvent('bus_skin_cambiada', { skin: nextSkin });
+          setBusSkin(nextSkin);
+        }}
+        onClose={() => setBusSkinSheet(false)}
+      />
     </View>
   );
 };
@@ -366,6 +392,7 @@ const styles = StyleSheet.create({
   bentoSubtitle: { fontFamily: TYPOGRAPHY.primary.semiBold, fontSize: 10 },
   menuCard:      { borderRadius: 18, paddingHorizontal: 12, paddingVertical: 5, elevation: 2, overflow: 'hidden' },
   menuItemSpace: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 },
+  menuDivider:   { height: 1, backgroundColor: 'rgba(0,0,0,0.05)' },
   row:           { flexDirection: 'row', alignItems: 'center' },
   iconCircle:    { width: 38, height: 38, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
   menuText:      { marginLeft: 12, fontSize: 15, fontFamily: TYPOGRAPHY.primary.semiBold },

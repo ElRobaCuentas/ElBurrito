@@ -102,10 +102,13 @@ describe('CustomDrawer logout', () => {
       username: 'Ana',
       avatar: 'ingeniero',
       faculty: 'ingenieria-industrial',
+      busSkin: 'azul',
       uuid: 'uid',
       email: 'ana@example.com',
       setAvatar: jest.fn(),
       setFaculty: jest.fn(),
+      setAvatarStyle: jest.fn(),
+      setBusSkin: jest.fn(),
       logout: mockLogout,
       nickname: 'ana',
     });

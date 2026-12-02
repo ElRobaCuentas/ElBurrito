@@ -9,8 +9,10 @@ import {
   getFacultyTagline,
   normalizeProfile,
 } from '../shared/config/avatars';
+import { BusSkinId, DEFAULT_BUS_SKIN_ID, normalizeBusSkin } from '../shared/config/busSkins';
 
 export type { AvatarId, FacultyId } from '../shared/config/avatars';
+export type { BusSkinId } from '../shared/config/busSkins';
 
 const resolveNickname = (faculty: FacultyId | null, avatar: AvatarId | null): string | null => {
   if (!faculty) return null;
@@ -22,6 +24,7 @@ export interface UserState {
   username: string | null;
   avatar: AvatarId | null;
   faculty: FacultyId | null;
+  busSkin: BusSkinId;
   nickname: string | null;
   email: string | null;
   rol: 'estudiante' | null;
@@ -32,6 +35,7 @@ export interface UserState {
   setAvatar: (avatar: AvatarId) => void;
   setFaculty: (faculty: FacultyId | null) => void;
   setAvatarStyle: (avatar: AvatarId, faculty: FacultyId | null) => void;
+  setBusSkin: (skin: BusSkinId) => void;
   setHasHydrated: (state: boolean) => void;
 }
 
@@ -42,6 +46,7 @@ export const useUserStore = create<UserState>()(
       username: null,
       avatar: null,
       faculty: null,
+      busSkin: DEFAULT_BUS_SKIN_ID,
       nickname: null,
       email: null,
       rol: null,
@@ -78,7 +83,7 @@ export const useUserStore = create<UserState>()(
       },
 
       logout: () => {
-        set({ uuid: null, username: null, avatar: null, faculty: null, nickname: null, email: null, rol: null, isLoggedIn: false });
+        set({ uuid: null, username: null, avatar: null, faculty: null, busSkin: DEFAULT_BUS_SKIN_ID, nickname: null, email: null, rol: null, isLoggedIn: false });
       },
 
       setAvatar: (avatar) => {
@@ -95,6 +100,10 @@ export const useUserStore = create<UserState>()(
         set({ avatar, faculty, nickname: resolveNickname(faculty, avatar) });
       },
 
+      setBusSkin: (skin) => {
+        set({ busSkin: normalizeBusSkin(skin) });
+      },
+
       setHasHydrated: (state) => set({ _hasHydrated: state }),
     }),
     {
@@ -105,6 +114,7 @@ export const useUserStore = create<UserState>()(
         username: state.username,
         avatar: state.avatar,
         faculty: state.faculty,
+        busSkin: state.busSkin,
         nickname: state.nickname,
         email: state.email,
         rol: state.rol,
@@ -123,6 +133,7 @@ export const useUserStore = create<UserState>()(
             nickname: resolveNickname(profile.faculty, profile.avatar),
           });
         }
+        useUserStore.setState({ busSkin: normalizeBusSkin(current.busSkin) });
         // Pase lo que pase, le decimos a App.tsx que ya terminamos de cargar
         current.setHasHydrated(true);
       },

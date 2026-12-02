@@ -72,6 +72,8 @@ describe('DrawerNavigator logout', () => {
       username: 'Ana',
       avatar: 'ingeniero',
       faculty: 'ingenieria-industrial',
+      busSkin: 'azul',
+      setBusSkin: jest.fn(),
       logout: mockLogout,
     });
     mockUseThemeStore.mockReturnValue({

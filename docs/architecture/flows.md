@@ -138,7 +138,12 @@ corresponde.
 `CustomDrawer` reemplaza el carrusel inline por `AvatarOptionsSheet`: elige
 género, avatar de la galería de 12 imágenes y **Elige tu facultad**. Al
 guardar, `setAvatarStyle()` actualiza `avatar`, `facultad` y el nick solo si
-cambia la facultad. El cambio es local y no se escribe en RTDB.
+cambia la facultad. Debajo, **Personaliza "El Burrito"** abre un selector con
+3 skins del bus (`azul`, `burro`, `rojo`) y guarda la preferencia local en
+`userStore.busSkin` (`azul` por defecto). `Map.tsx` registra las skins como
+imágenes nativas de Mapbox y solo cambia `iconImage` del `SymbolLayer`; no
+modifica el loop de animación, radar, cámara ni la fuente de posición.
+Estas personalizaciones son locales y no se escriben en RTDB.
 
 ### 5.6 Flujo administrativo
 

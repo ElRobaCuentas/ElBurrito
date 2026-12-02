@@ -157,10 +157,13 @@ describe('CustomDrawer feedback I04', () => {
       username: 'Ana',
       avatar: 'ingeniero',
       faculty: 'ingenieria-industrial',
+      busSkin: 'azul',
       uuid: 'uid-local-distinto',
       email: 'ana@example.com',
       setAvatar: jest.fn(),
       setFaculty: jest.fn(),
+      setAvatarStyle: jest.fn(),
+      setBusSkin: jest.fn(),
       logout: jest.fn(),
       nickname: 'ana',
     });

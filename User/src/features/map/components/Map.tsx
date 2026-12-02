@@ -10,6 +10,8 @@ import { BurritoLocation } from '../types';
 import Reanimated, { FadeInDown, FadeOutDown, Easing } from 'react-native-reanimated';
 import ReactNativeHapticFeedback from "react-native-haptic-feedback";
 import analytics from '@react-native-firebase/analytics';
+import { useUserStore } from '../../../store/userStore';
+import { BUS_SKINS, getBusSkinIconName, normalizeBusSkin } from '../../../shared/config/busSkins';
 
 import { MAPBOX_PUBLIC_TOKEN } from '@env'; 
 
@@ -56,12 +58,21 @@ interface MapProps {
   isDarkMode: boolean;
 }
 
+const BUS_SKIN_IMAGES = BUS_SKINS.reduce<Record<string, any>>((acc, skin) => {
+  acc[getBusSkinIconName(skin.id)] = skin.image;
+  return acc;
+}, {});
+
+const BUS_ICON_SIZE = 0.13 * (512 / 1200);
+
 export const Map = ({ locations, isDarkMode }: MapProps) => {
   const cameraRef = useRef<Mapbox.Camera>(null);
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const { command, setCommand } = useMapStore();
   
   const busMovementStates = useBurritoStore((state) => state.busMovementStates);
+  const busSkin = useUserStore((state) => state.busSkin);
+  const busIconImage = getBusSkinIconName(normalizeBusSkin(busSkin));
 
   const burritoLocation = useMemo(() => {
     const entries = Object.entries(locations || {});
@@ -267,8 +278,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
           }} 
         />
         
-        {/* Solo cargamos la imagen del bus */}
-        <Mapbox.Images images={{ busIcon: require('../../../assets/bus.png') }} />
+        <Mapbox.Images images={BUS_SKIN_IMAGES} />
         
         <Mapbox.ShapeSource id="routeSource" shape={RUTA_GEOJSON}>
           <Mapbox.LineLayer 
@@ -350,8 +360,15 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
             <Mapbox.SymbolLayer 
               id="busLayer" 
               style={{ 
-                iconImage: 'busIcon', 
-                iconSize: 0.08, 
+                iconImage: busIconImage, 
+                iconSize: [
+                  'interpolate',
+                  ['linear'],
+                  ['zoom'],
+                  14, BUS_ICON_SIZE * 0.65,
+                  15.1, BUS_ICON_SIZE,
+                  17, BUS_ICON_SIZE * 1.35,
+                ], 
                 iconRotate: currentHeading, 
                 iconRotationAlignment: 'map', 
                 iconAllowOverlap: true, 
