@@ -27,23 +27,25 @@ Prettier 2.8.8: `singleQuote: true`, `arrowParens: 'avoid'`,
 ## 3. Arquitectura mínima
 
 Entry point: `index.js` → `src/app/App.tsx`. La navegación es declarativa en
-`StackNavigator.tsx` según `isLoggedIn`; no hay route guards manuales. `App.tsx`
+`StackNavigator.tsx` según `isLoggedIn` y `selectNeedsPersonalization`; no hay
+route guards manuales. `App.tsx`
 espera `userStore._hasHydrated && themeStore._hasHydrated` antes de renderizar
-`NavigationContainer`.
+`NavigationContainer`. `busSkinStore` se restaura sin bloquear la navegación.
 
-5 stores Zustand en `src/store/`. Los listeners de Firebase viven dentro de los
+6 stores Zustand en `src/store/`. Los listeners de Firebase viven dentro de los
 stores, no en componentes React:
 
 | Store | Persistencia |
 |-------|-------------|
-| `userStore` | Zustand persist + AsyncStorage |
+| `userStore` | Perfil en RTDB y caché manual en AsyncStorage asociada al UID de Firebase Auth |
 | `themeStore` | AsyncStorage manual |
 | `mapStore` | Efímera |
 | `burritoLocationStore` | Efímera (aquí vive el listener de tracking) |
 | `drawerStore` | Efímera |
+| `busSkinStore` | AsyncStorage manual, independiente de la cuenta |
 
 RTDB que toca la app: lectura `/ubicacion_buses`, escritura `/comentarios` y
-`/usuarios/{uid}`. Payloads y flujo: `../docs/architecture/firebase-schema.md` y
+lectura/escritura del perfil propio en `/usuarios/{uid}`. Payloads y flujo: `../docs/architecture/firebase-schema.md` y
 `../docs/architecture/overview.md` §4 y `../docs/architecture/flows.md` §5.
 
 Nombres: stores `useXStore`, servicios `XService`, componentes PascalCase.
@@ -166,8 +168,8 @@ Las pruebas de `__tests__/` son contratos contra regresiones silenciosas:
 ## 6. Verificación
 
 - `npx tsc --noEmit` sin errores.
-- `npm run lint`: tu cambio no debe agregar hallazgos. La deuda preexistente
-  (21 errores / 50 advertencias) está en `../docs/diagnostics/lint-debt.md` y no se corrige
+- `npm run lint`: tu cambio no debe agregar hallazgos. Consultá el
+  [inventario de deuda de lint](../docs/diagnostics/lint-debt.md); no se corrige
   dentro de otra tarea.
 - `npm test` pasa.
 - Sin `TODO` ni `console.log` temporales.

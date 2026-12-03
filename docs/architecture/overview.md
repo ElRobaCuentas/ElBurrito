@@ -225,25 +225,30 @@ index.js → src/app/App.tsx → StackNavigator → DrawerNavigator → MapScree
 ```
 
 `App.tsx` configura Google Sign-In, cambia Firebase RTDB entre offline/online
-según `AppState`, espera la hidratación de `userStore` y `themeStore`, y monta
-`NavigationContainer`. El splash nativo de `react-native-bootsplash` se oculta
+según `AppState` e inicia la observación de sesión. Espera la hidratación de
+`userStore` y `themeStore` antes de montar `NavigationContainer`; la restauración
+de `busSkinStore` no bloquea el arranque. El splash nativo se oculta
 en `onReady` mediante `requestAnimationFrame`. Esa secuencia reduce la ventana
 de splash sobre una UI vacía, pero no demuestra que todo trabajo asíncrono
 posterior haya terminado ni que la primera pantalla esté completamente
-pintada. Un watchdog de sesión limpia el estado local si el store indica sesión
-pero Firebase Auth ya no entrega usuario.
+pintada. `userStore.observeSession()` toma el UID de Firebase Auth, restaura
+solo el perfil local que corresponda a ese UID y consulta RTDB cuando hay
+conexión. Sin un perfil local utilizable o uno remoto confirmado, Auth por sí
+solo no abre el mapa. Véase [ADR-034](../adr/adr-034.md) y el [flujo de
+restauración](flows.md#553-restauración-y-falta-de-conexión).
 
 ### Navegación
 
 ```
 StackNavigator (root)
-├── logged-out: Welcome → SignIn/SignUp → ForgotPassword → AvatarPicker
-└── logged-in:
-    └── DrawerNavigator
-        └── MapScreen (única pantalla del drawer; sin rutas admin)
+├── Sin perfil de sesión: Welcome, SignIn, SignUp, ForgotPassword
+│   └── AvatarPickerScreen: confirmación de nombre cuando falta completar el perfil
+└── Con perfil de sesión:
+    ├── Personalización pendiente → ProfilePersonalizationScreen
+    └── Personalización resuelta → DrawerNavigator → MapScreen
 ```
 
-El gating de autenticación es declarativo según `isLoggedIn`. El Burrito conserva la lectura pública de `/ubicacion_buses` y no depende del login técnico, de la programación ni del selector de bus operativo. No existen rutas
+La navegación es declarativa según `isLoggedIn` y `selectNeedsPersonalization`. El Burrito conserva la lectura pública de `/ubicacion_buses` y no depende del login técnico, de la programación ni del selector de bus operativo. No existen rutas
 administrativas ni gating por `rol === 'admin'`. El módulo admin fue eliminado
 de la app; la evolución está documentada en ADR-025 y en el historial de
 `../diagnostics/resolved-bugs/adminweb.md`.
@@ -252,13 +257,14 @@ de la app; la evolución está documentada en ADR-025 y en el historial de
 
 | Store | Persistencia | Propósito |
 |-------|-------------|-----------|
-| `userStore` | Zustand persist + AsyncStorage | uuid, username, avatar, faculty, nickname, email, rol (`'estudiante' \| null`), isLoggedIn |
+| `userStore` | Perfil en RTDB; caché manual en AsyncStorage mediante `studentProfileCache` | Restauración por UID, estado de sesión, perfil, preferencias confirmadas y omisión pendiente |
 | `themeStore` | AsyncStorage manual | isDarkMode |
 | `mapStore` | Efímera | command (center) |
 | `burritoLocationStore` | Efímera | locations, busMovementStates, movementDisplacements, movementMemory, isConnecting, connectionError, startTracking/stopTracking |
 | `drawerStore` | Efímera | isOpen, open/close |
+| `busSkinStore` | AsyncStorage manual, sin UID | Apariencia del marcador, independiente del perfil, el tema y el tracking |
 
-El listener RTDB vive en `burritoLocationStore`, no en componentes React. Esto
+El listener de tracking vive en `burritoLocationStore`, no en componentes React. Esto
 evita re-renders masivos del canvas y mantiene una única fuente de estado para
 `Map.tsx` y `MapBranding.tsx`.
 
@@ -276,7 +282,9 @@ firebaseAuth.signOut()
 
 El cierre local solo se confirma después de que Firebase acepta `signOut`. La
 limpieza de Google y el evento `sesion_cerrada` son best-effort: un fallo en
-esos pasos no revierte el logout ya confirmado.
+esos pasos no revierte el logout ya confirmado. Se limpia el estado de perfil
+y se solicita borrar su caché confirmada y antigua. La marca de omisión
+pendiente por UID y la apariencia del Burrito se conservan.
 
 ### Limpieza de recursos
 

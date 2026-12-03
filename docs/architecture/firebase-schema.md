@@ -45,7 +45,33 @@ La existencia del nodo autoriza el rol; no se lee `rol` del perfil estudiantil. 
 
 ### `/usuarios/{uid}`
 
-El Burrito lee y escribe el perfil propio: `nombre`, `avatar`, `facultad`, `email`, `rol` y `ultimaConexion`. `SignUpScreen` y `AvatarPickerScreen` completan el perfil; `avatar` es un id de la galería definida en `User/src/shared/config/avatars.ts`, con 12 presets divididos en `HOMBRE` y `MUJER`, y `facultad` es opcional (id de `FACULTIES`, ausente si no se elige). Los perfiles legacy con `avatar` igual a un id de facultad antiguo (`ingeniero`, `economista`, `salud`, `humanidades`) o a un id del catálogo anterior (`avatar-01` … `avatar-08`) se normalizan en el cliente con `normalizeProfile()` y no se reescriben en RTDB. `ultimaConexion` se escribe con `ServerValue.TIMESTAMP` y no es presencia continua. El campo `rol` no otorga privilegios; cambiar avatar o facultad desde el drawer es una preferencia local.
+El Burrito lee y escribe el perfil del UID autenticado. Un `nombre` no vacío
+identifica un perfil existente. El alta completa el nodo con una transacción
+que conserva los demás campos y no reescribe un perfil ya completo.
+
+| Campo | Contrato del cliente |
+|-------|----------------------|
+| `nombre` | Nombre de presentación; al completar el perfil se recorta y se exige un mínimo de tres caracteres. |
+| `email` | Al leer, si falta o está vacío se usa el correo de Firebase Auth, si está disponible. |
+| `rol` | En el alta se conserva el valor existente o se usa `estudiante`; no otorga privilegios. |
+| `ultimaConexion` | Se inicializa, si falta, con `ServerValue.TIMESTAMP` y se actualiza al entrar explícitamente. No es presencia continua. |
+| `avatar` | Legado para `1.2.1`. Al completar un perfil se conserva `ingeniero`, `economista`, `salud` o `humanidades` si ya existe; en otro caso se usa `ingeniero`. No se usa para la presentación nueva ni se modifica al editar preferencias. |
+| `avatarPreferido` | Opcional: ID de retrato o `silueta-masculina` / `silueta-femenina`. `silueta` se admite como valor histórico; se presenta la silueta masculina si el valor es histórico, inválido o ausente. |
+| `facultadPreferida` | Opcional: ID del catálogo. `sin-facultad` expresa una retirada explícita; un valor ausente o inválido también se muestra sin facultad. Tres IDs históricos se reconocen al leer, pero no se admiten como nuevas selecciones. No hay fallback al campo antiguo `facultad`. |
+| `apodoPreferido` | Opcional: ID, no texto, válido para una facultad seleccionable y la categoría del retrato. En el parche, `null` elimina el campo. Sin ID válido se muestra el apodo fijo de la facultad si hay retrato; sin apodo aplicable, se usa el nombre corto de la facultad o `ESTUDIANTE`. |
+| `personalizacionResuelta` | Booleano opcional. Solo `true` resuelve la invitación en RTDB, tanto al guardar como al omitir; `false` y ausencia no la resuelven. |
+
+La edición desde el menú escribe un parche de preferencias en el mismo nodo.
+El servicio valida los valores en el cliente; estas validaciones no son reglas
+de seguridad. Los PR #6 y #7 no modificaron archivos de reglas; esto no
+certifica las reglas desplegadas en producción. Véase [§9](#9-reglas-de-seguridad-y-mínimo-privilegio)
+para el alcance documentado de los permisos.
+
+Fuentes: [`studentProfile.ts`](../../User/src/features/auth/services/studentProfile.ts),
+[`avatars.ts`](../../User/src/shared/config/avatars.ts) y
+[`profilePresentation.ts`](../../User/src/features/auth/services/profilePresentation.ts).
+La apariencia del Burrito no forma parte de `/usuarios/{uid}`: se guarda solo
+en el dispositivo ([ADR-034](../adr/adr-034.md)).
 
 ## 6. Nodos de Feedback
 
