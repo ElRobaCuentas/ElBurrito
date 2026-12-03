@@ -4,6 +4,8 @@ import { firebaseAuth, firebaseDatabase } from '../../../shared/config/firebase'
 import {
   NEW_ACCOUNT_LEGACY_AVATAR,
   ProfilePreferences,
+  isAvatarPreference,
+  isFacultyPreference,
   isLegacyAvatarId,
   readProfilePreferences,
 } from '../../../shared/config/avatars';
@@ -32,6 +34,7 @@ export const requireStudentSession = (uid: string) => {
 };
 
 const profileRef = (uid: string) => firebaseDatabase.ref(`/usuarios/${uid}`);
+const PROFILE_READ_TIMEOUT_MS = 5000;
 
 const parseProfile = (uid: string, value: unknown, authEmail: string | null): ProfileRead => {
   if (value === null) return { status: 'absent' };
@@ -51,12 +54,26 @@ const parseProfile = (uid: string, value: unknown, authEmail: string | null): Pr
   };
 };
 
-export const readStudentProfile = async (uid: string): Promise<ProfileRead> => {
+export const readStudentProfile = async (uid: string, signal?: AbortSignal): Promise<ProfileRead> => {
   requireStudentSession(uid);
   // Una lectura rechazada se propaga; no equivale a un perfil ausente.
-  const snapshot = await profileRef(uid).once('value');
-  const user = requireStudentSession(uid);
-  return parseProfile(uid, snapshot.val(), user.email);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
+  try {
+    const snapshot = await Promise.race([
+      profileRef(uid).once('value'),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Tiempo de espera del perfil agotado.')), PROFILE_READ_TIMEOUT_MS);
+        abort = () => reject(new Error('Lectura de perfil cancelada.'));
+        signal?.addEventListener('abort', abort);
+      }),
+    ]);
+    const user = requireStudentSession(uid);
+    return parseProfile(uid, snapshot.val(), user.email);
+  } finally {
+    clearTimeout(timer);
+    if (abort) signal?.removeEventListener('abort', abort);
+  }
 };
 
 export const completeStudentProfile = async (uid: string, name: string): Promise<StudentProfile> => {
@@ -92,4 +109,27 @@ export const completeStudentProfile = async (uid: string, name: string): Promise
 export const recordStudentAccess = async (uid: string): Promise<void> => {
   requireStudentSession(uid);
   await profileRef(uid).update({ ultimaConexion: database.ServerValue.TIMESTAMP });
+};
+
+export type StudentPreferencePatch = Pick<ProfilePreferences, 'avatarPreferido' | 'facultadPreferida'> & {
+  personalizacionResuelta?: true;
+};
+
+export const updateStudentPreferences = async (uid: string, changes: StudentPreferencePatch): Promise<void> => {
+  requireStudentSession(uid);
+  const patch: StudentPreferencePatch = {};
+  const { avatarPreferido, facultadPreferida, personalizacionResuelta } = changes;
+
+  if (avatarPreferido !== undefined) {
+    if (!isAvatarPreference(avatarPreferido)) throw new Error('Avatar no válido.');
+    patch.avatarPreferido = avatarPreferido;
+  }
+  if (facultadPreferida !== undefined) {
+    if (!isFacultyPreference(facultadPreferida)) throw new Error('Facultad no válida.');
+    patch.facultadPreferida = facultadPreferida;
+  }
+  if (personalizacionResuelta === true) patch.personalizacionResuelta = true;
+
+  if (Object.keys(patch).length) await profileRef(uid).update(patch);
+  requireStudentSession(uid);
 };

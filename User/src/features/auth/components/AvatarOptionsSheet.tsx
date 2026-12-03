@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Modal, ScrollView, StyleSheet, Text, TouchableOpacity,
   TouchableWithoutFeedback, View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import {
-  AvatarGender, AvatarId, DEFAULT_AVATAR_ID, FacultyId,
-  getAvatar, getAvatarsByGender, getFaculty,
+  AvatarGender, AvatarId, FacultyId,
+  getAvatarGender, getAvatarsByGender, getFaculty,
 } from '../../../shared/config/avatars';
+import type { StudentPreferencePatch } from '../services/studentProfile';
 import { COLORS } from '../../../shared/theme/colors';
 import { TYPOGRAPHY } from '../../../shared/theme/typography';
 import { AvatarPreview } from './AvatarPreview';
@@ -18,43 +19,33 @@ interface AvatarOptionsSheetProps {
   avatar: AvatarId | null;
   faculty: FacultyId | null;
   dark?: boolean;
-  onSave: (avatar: AvatarId, faculty: FacultyId | null) => void;
+  saving: boolean;
+  onSave: (changes: StudentPreferencePatch) => void;
   onClose: () => void;
 }
 
 const GENDERS: AvatarGender[] = ['hombre', 'mujer'];
 
 export const AvatarOptionsSheet = ({
-  visible, avatar, faculty, dark = false, onSave, onClose,
+  visible, avatar, faculty, dark = false, saving, onSave, onClose,
 }: AvatarOptionsSheetProps) => {
-  const [gender, setGender] = useState<AvatarGender>('hombre');
-  const [selectedAvatar, setSelectedAvatar] = useState<AvatarId>(avatar ?? DEFAULT_AVATAR_ID);
+  const [gender, setGender] = useState<AvatarGender>(getAvatarGender(avatar) ?? 'hombre');
+  const [selectedAvatar, setSelectedAvatar] = useState<AvatarId | null>(avatar);
   const [selectedFaculty, setSelectedFaculty] = useState<FacultyId | null>(faculty);
   const [facultyVisible, setFacultyVisible] = useState(false);
 
-  useEffect(() => {
-    if (!visible) return;
-    const current = getAvatar(avatar);
-    setGender(current.gender);
-    setSelectedAvatar(current.id);
-    setSelectedFaculty(faculty);
-    setFacultyVisible(false);
-  }, [visible, avatar, faculty]);
+  const [avatarTouched, setAvatarTouched] = useState(false);
+  const [facultyTouched, setFacultyTouched] = useState(false);
 
   const palette = dark ? darkPalette : lightPalette;
   const iconColor = dark ? '#A0A0A0' : '#666666';
   const options = getAvatarsByGender(gender);
 
-  const handleGenderChange = (next: AvatarGender) => {
-    setGender(next);
-    if (getAvatar(selectedAvatar).gender !== next) {
-      setSelectedAvatar(getAvatarsByGender(next)[0].id);
-    }
-  };
-
   const handleSave = () => {
-    onSave(selectedAvatar, selectedFaculty);
-    onClose();
+    onSave({
+      avatarPreferido: avatarTouched ? selectedAvatar ?? undefined : undefined,
+      facultadPreferida: facultyTouched ? selectedFaculty ?? undefined : undefined,
+    });
   };
 
   return (
@@ -75,7 +66,7 @@ export const AvatarOptionsSheet = ({
                 <TouchableOpacity
                   key={item}
                   style={[styles.segment, palette.segment, gender === item && styles.segmentSelected]}
-                  onPress={() => handleGenderChange(item)}
+                  onPress={() => setGender(item)}
                 >
                   <Text style={[styles.segmentText, palette.text, gender === item && styles.segmentTextSelected]}>
                     {item === 'hombre' ? 'Hombre' : 'Mujer'}
@@ -91,7 +82,10 @@ export const AvatarOptionsSheet = ({
                   key={item.id}
                   accessibilityLabel={item.label}
                   style={styles.gridItem}
-                  onPress={() => setSelectedAvatar(item.id)}
+                  onPress={() => {
+                    setSelectedAvatar(item.id);
+                    setAvatarTouched(true);
+                  }}
                 >
                   <AvatarPreview avatar={item.id} style={styles.gridPreview} />
                   {selectedAvatar === item.id && (
@@ -122,8 +116,8 @@ export const AvatarOptionsSheet = ({
               <TouchableOpacity style={[styles.action, palette.segment]} onPress={onClose}>
                 <Text style={[styles.actionText, palette.text]}>Cancelar</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.action, styles.save]} onPress={handleSave}>
-                <Text style={styles.saveText}>Guardar</Text>
+              <TouchableOpacity style={[styles.action, styles.save]} onPress={handleSave} disabled={saving}>
+                <Text style={styles.saveText}>{saving ? 'Guardando…' : 'Guardar'}</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -131,7 +125,10 @@ export const AvatarOptionsSheet = ({
           <FacultyPickerSheet
             visible={facultyVisible}
             selected={selectedFaculty}
-            onSelect={setSelectedFaculty}
+            onSelect={id => {
+              setSelectedFaculty(id);
+              setFacultyTouched(true);
+            }}
             onClose={() => setFacultyVisible(false)}
             dark={dark}
           />

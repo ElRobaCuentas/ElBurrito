@@ -1,126 +1,256 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { firebaseAuth, firebaseDatabase } from '../shared/config/firebase';
+import { getAvatarGender, getFacultyTagline, normalizeProfile } from '../shared/config/avatars';
+import type { AvatarId, FacultyId, ProfilePreferences } from '../shared/config/avatars';
+import { readStudentProfile, updateStudentPreferences } from '../features/auth/services/studentProfile';
+import type { StudentProfile, StudentPreferencePatch } from '../features/auth/services/studentProfile';
 import {
-  AvatarId,
-  FacultyId,
-  ProfilePreferences,
-  getAvatarGender,
-  getFacultyTagline,
-  normalizeProfile,
-} from '../shared/config/avatars';
+  clearPendingOmission,
+  clearStudentProfileCache,
+  readStudentProfileCache,
+  writePendingOmission,
+  writeStudentProfileCache,
+} from '../features/auth/services/studentProfileCache';
 
 export type { AvatarId, FacultyId } from '../shared/config/avatars';
 
-const resolveNickname = (faculty: FacultyId | null, avatar: AvatarId | null): string | null => {
-  const gender = getAvatarGender(avatar);
-  return faculty && gender ? getFacultyTagline(faculty, gender) : null;
-};
-
-export interface UserState {
+interface UserState {
   uuid: string | null;
   username: string | null;
+  email: string | null;
   avatar: AvatarId | null;
   faculty: FacultyId | null;
   nickname: string | null;
-  email: string | null;
-  rol: 'estudiante' | null;
+  preferences: ProfilePreferences;
   isLoggedIn: boolean;
   _hasHydrated: boolean;
-  login: (uuid: string, username: string, preferences: ProfilePreferences, email: string | null) => void;
+  profileStatus: 'idle' | 'pending' | 'confirmed' | 'unavailable';
+  isSavingPreferences: boolean;
+  hasPendingOmission: boolean;
+  login: (profile: StudentProfile) => void;
   logout: () => void;
-  setAvatar: (avatar: AvatarId) => void;
-  setFaculty: (faculty: FacultyId | null) => void;
-  setAvatarStyle: (avatar: AvatarId, faculty: FacultyId | null) => void;
-  setHasHydrated: (state: boolean) => void;
+  observeSession: () => () => void;
+  refreshProfile: () => Promise<void>;
+  savePreferences: (changes: StudentPreferencePatch) => Promise<void>;
+  omitPersonalization: () => Promise<void>;
 }
 
-type PersistedUser = Partial<Pick<UserState, 'uuid' | 'username' | 'email' | 'rol' | 'isLoggedIn'>> & ProfilePreferences;
+export const selectPersonalizationResolved = (state: UserState): boolean =>
+  state.hasPendingOmission || state.preferences.personalizacionResuelta === true;
 
-export const useUserStore = create<UserState>()(
-  persist(
-    (set, get) => ({
-      uuid: null,
-      username: null,
-      avatar: null,
-      faculty: null,
-      nickname: null,
-      email: null,
-      rol: null,
-      isLoggedIn: false,
-      _hasHydrated: false,
+const emptyProfile = {
+  uuid: null, username: null, email: null, avatar: null, faculty: null, nickname: null,
+  preferences: {}, isLoggedIn: false, hasPendingOmission: false, isSavingPreferences: false,
+} as const;
 
-      login: (uuid, username, preferences, email) => {
-        const { avatar, faculty } = normalizeProfile(preferences.avatarPreferido, preferences.facultadPreferida);
+const viewProfile = (profile: StudentProfile) => {
+  const { avatar, faculty } = normalizeProfile(profile.preferences.avatarPreferido, profile.preferences.facultadPreferida);
+  const gender = getAvatarGender(avatar);
+  return {
+    uuid: profile.uid, username: profile.name, email: profile.email, preferences: profile.preferences,
+    avatar, faculty, nickname: faculty && gender ? getFacultyTagline(faculty, gender) : null,
+    isLoggedIn: true,
+  };
+};
 
-        set({
-          uuid,
-          username,
-          avatar,
-          faculty,
-          email,
-          nickname: resolveNickname(faculty, avatar),
-          rol: 'estudiante',
-          isLoggedIn: true,
-        });
-      },
+export const useUserStore = create<UserState>()((set, get) => {
+  let generation = 0;
+  let restoreUid: string | null = null;
+  let connected = false;
+  let canWrite = false;
+  let refreshAfterSave = false;
+  let stopRead: (() => void) | undefined;
+  let omissionSync: object | undefined;
 
-      logout: () => {
-        set({ uuid: null, username: null, avatar: null, faculty: null, nickname: null, email: null, rol: null, isLoggedIn: false });
-      },
+  const isCurrent = (uid: string, captured: number) =>
+    generation === captured && firebaseAuth.currentUser?.uid === uid;
 
-      setAvatar: (avatar) => {
-        const current = get();
-        set({ avatar, nickname: resolveNickname(current.faculty, avatar) });
-      },
+  const invalidate = () => {
+    generation += 1;
+    restoreUid = null;
+    canWrite = false;
+    refreshAfterSave = false;
+    stopRead?.();
+    omissionSync = undefined;
+  };
 
-      setFaculty: (faculty) => {
-        const current = get();
-        set({ faculty, nickname: resolveNickname(faculty, current.avatar) });
-      },
-
-      setAvatarStyle: (avatar, faculty) => {
-        set({ avatar, faculty, nickname: resolveNickname(faculty, avatar) });
-      },
-
-      setHasHydrated: (state) => set({ _hasHydrated: state }),
-    }),
-    {
-      name: 'burrito-user-storage',
-      storage: createJSONStorage(() => AsyncStorage),
-      partialize: (state) => ({
-        uuid: state.uuid,
-        username: state.username,
-        avatarPreferido: state.avatar ?? undefined,
-        facultadPreferida: state.faculty ?? undefined,
-        email: state.email,
-        rol: state.rol,
-        isLoggedIn: state.isLoggedIn,
-      }),
-      merge: (persisted, current) => {
-        const saved = persisted as PersistedUser | undefined;
-        // No interpretar avatar, facultad ni apodo del almacenamiento anterior como elecciones.
-        const { avatar, faculty } = normalizeProfile(saved?.avatarPreferido, saved?.facultadPreferida);
-        return {
-          ...current,
-          uuid: saved?.uuid ?? null,
-          username: saved?.username ?? null,
-          email: saved?.email ?? null,
-          rol: saved?.rol ?? null,
-          isLoggedIn: saved?.isLoggedIn === true,
-          avatar,
-          faculty,
-          nickname: resolveNickname(faculty, avatar),
-        };
-      },
-      onRehydrateStorage: () => (state, error) => {
-        if (error) {
-          console.error("Error al leer el disco duro:", error);
-        }
-        const current = state ?? useUserStore.getState();
-        // Pase lo que pase, le decimos a App.tsx que ya terminamos de cargar
-        current.setHasHydrated(true);
-      },
+  const applyConfirmed = (profile: StudentProfile) => {
+    canWrite = true;
+    set({ ...viewProfile(profile), profileStatus: 'confirmed' });
+    writeStudentProfileCache(profile).catch(() => {});
+    if (profile.preferences.personalizacionResuelta && get().hasPendingOmission) {
+      set({ hasPendingOmission: false });
+      clearPendingOmission(profile.uid).catch(() => {});
     }
-  )
-);
+  };
+
+  const syncOmission = () => {
+    if (!connected || !canWrite || !get().hasPendingOmission || get().isSavingPreferences || omissionSync) return;
+    const token = {};
+    omissionSync = token;
+    get().savePreferences({ personalizacionResuelta: true }).catch(() => {}).finally(() => {
+      if (omissionSync === token) omissionSync = undefined;
+    });
+  };
+
+  return {
+    ...emptyProfile,
+    _hasHydrated: false,
+    profileStatus: 'idle',
+
+    login: profile => {
+      if (firebaseAuth.currentUser?.uid !== profile.uid) return;
+      invalidate();
+      const captured = generation;
+      set({ ...emptyProfile, _hasHydrated: true });
+      applyConfirmed(profile);
+      readStudentProfileCache(profile.uid).then(({ omissionPending }) => {
+        if (!isCurrent(profile.uid, captured) || !omissionPending) return;
+        if (get().preferences.personalizacionResuelta) {
+          clearPendingOmission(profile.uid).catch(() => {});
+        } else {
+          set({ hasPendingOmission: true });
+          syncOmission();
+        }
+      }).catch(() => {});
+    },
+
+    logout: () => {
+      invalidate();
+      set({ ...emptyProfile, profileStatus: 'idle', _hasHydrated: true });
+      clearStudentProfileCache().catch(() => {});
+    },
+
+    observeSession: () => {
+      let initial = true;
+      let previousUid: string | null = null;
+      const stopAuth = firebaseAuth.onAuthStateChanged(user => {
+        const uid = user?.uid ?? null;
+        if (uid !== (firebaseAuth.currentUser?.uid ?? null)) return;
+        if (!initial) {
+          if (uid !== previousUid && (restoreUid || (get().uuid && get().uuid !== uid))) get().logout();
+          previousUid = uid;
+          return;
+        }
+
+        initial = false;
+        previousUid = uid;
+        if (!uid) { get().logout(); return; }
+        if (get().uuid === uid && get().isLoggedIn) return;
+        invalidate();
+        const captured = generation;
+        restoreUid = uid;
+        set({ ...emptyProfile, profileStatus: 'pending', _hasHydrated: false });
+        readStudentProfileCache(uid).then(({ profile, omissionPending }) => {
+          if (!isCurrent(uid, captured)) return;
+          set({ ...(profile ? viewProfile(profile) : {}), hasPendingOmission: omissionPending, _hasHydrated: true });
+          return get().refreshProfile();
+        }).catch(() => {});
+      });
+
+      const connection = firebaseDatabase.ref('.info/connected');
+      const onConnection = connection.on('value', snapshot => {
+        connected = snapshot.val() === true;
+        if (connected) get().refreshProfile().catch(() => {});
+        else if (stopRead) {
+          stopRead();
+          set({ profileStatus: 'unavailable' });
+        }
+      });
+      return () => {
+        stopAuth();
+        connection.off('value', onConnection);
+        connected = false;
+        if (restoreUid && !get().isLoggedIn) invalidate();
+        else stopRead?.();
+      };
+    },
+
+    refreshProfile: async () => {
+      const uid = get().uuid ?? restoreUid;
+      if (!uid || !connected || !get()._hasHydrated || stopRead) return;
+      if (get().isSavingPreferences) {
+        refreshAfterSave = true;
+        return;
+      }
+      const captured = generation;
+      if (!isCurrent(uid, captured)) return;
+
+      const reading = new AbortController();
+      const cancel = () => {
+        if (stopRead === cancel) stopRead = undefined;
+        reading.abort();
+      };
+      stopRead = cancel;
+      set({ profileStatus: 'pending' });
+      try {
+        const result = await readStudentProfile(uid, reading.signal);
+        if (stopRead !== cancel || !isCurrent(uid, captured)) return;
+        if (result.status === 'existing') {
+          restoreUid = null;
+          applyConfirmed(result.profile);
+        } else {
+          canWrite = false;
+          set({ profileStatus: 'unavailable' });
+        }
+      } catch {
+        if (stopRead === cancel && isCurrent(uid, captured)) set({ profileStatus: 'unavailable' });
+      } finally {
+        if (stopRead === cancel) {
+          cancel();
+          if (get().isLoggedIn && isCurrent(uid, captured)) syncOmission();
+        }
+      }
+    },
+
+    savePreferences: async changes => {
+      const { uuid, username, email, preferences } = get();
+      const captured = generation;
+      if (!uuid || !username || !isCurrent(uuid, captured)) throw new Error('La sesión de estudiante cambió.');
+      if (!connected) throw new Error('Sin conexión con Firebase.');
+      if (!canWrite) throw new Error('El perfil remoto todavía no fue confirmado.');
+      if (get().isSavingPreferences) throw new Error('Hay un guardado pendiente.');
+      const patch: StudentPreferencePatch = {};
+      if (changes.avatarPreferido !== undefined && changes.avatarPreferido !== preferences.avatarPreferido) {
+        patch.avatarPreferido = changes.avatarPreferido;
+      }
+      if (changes.facultadPreferida !== undefined && changes.facultadPreferida !== preferences.facultadPreferida) {
+        patch.facultadPreferida = changes.facultadPreferida;
+      }
+      if (changes.personalizacionResuelta === true && preferences.personalizacionResuelta !== true) {
+        patch.personalizacionResuelta = true;
+      }
+      if (!Object.keys(patch).length) return;
+
+      const interruptedRead = Boolean(stopRead);
+      stopRead?.();
+      set({ isSavingPreferences: true });
+      try {
+        await updateStudentPreferences(uuid, patch);
+        if (!isCurrent(uuid, captured)) throw new Error('La sesión de estudiante cambió.');
+        applyConfirmed({ uid: uuid, name: username, email, preferences: { ...preferences, ...patch } });
+      } finally {
+        if (isCurrent(uuid, captured)) {
+          set({ isSavingPreferences: false });
+          const shouldRefresh = interruptedRead || refreshAfterSave;
+          refreshAfterSave = false;
+          if (shouldRefresh) get().refreshProfile().catch(() => {});
+          else syncOmission();
+        }
+      }
+    },
+
+    omitPersonalization: async () => {
+      const { uuid } = get();
+      const captured = generation;
+      if (!uuid || !isCurrent(uuid, captured)) throw new Error('La sesión de estudiante cambió.');
+      if (selectPersonalizationResolved(get())) return;
+      set({ hasPendingOmission: true });
+      try {
+        await writePendingOmission(uuid);
+      } finally {
+        if (isCurrent(uuid, captured)) syncOmission();
+      }
+    },
+  };
+});

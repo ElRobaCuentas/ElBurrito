@@ -37,7 +37,7 @@ export const signInStudentWithGoogle = async () => {
 
 export const enterStudentSession = (profile: StudentProfile, method: StudentSignInMethod): void => {
   requireStudentSession(profile.uid);
-  useUserStore.getState().login(profile.uid, profile.name, profile.preferences, profile.email);
+  useUserStore.getState().login(profile);
 
   // La telemetría y el último acceso no bloquean una sesión válida.
   recordStudentAccess(profile.uid).catch(() => {});

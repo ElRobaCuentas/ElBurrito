@@ -1,7 +1,7 @@
 import React from 'react';
 import { createStackNavigator} from '@react-navigation/stack';
 
-import { useUserStore, UserState } from '../../store/userStore';
+import { useUserStore } from '../../store/userStore';
 
 import { DrawerNavigator }        from './DrawerNavigator';
 import { WelcomeScreen }          from '../../features/auth/screen/WelcomeScreen';
@@ -22,7 +22,7 @@ export type RootStackParams = {
 const Stack = createStackNavigator<RootStackParams>();
 
 export const StackNavigator = () => {
-  const isLoggedIn = useUserStore((state: UserState) => state.isLoggedIn);
+  const isLoggedIn = useUserStore(state => state.isLoggedIn);
 
   return (
     <Stack.Navigator

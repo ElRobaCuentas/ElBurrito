@@ -26,12 +26,18 @@ jest.mock('@react-native-google-signin/google-signin', () => ({
 jest.mock('../src/shared/config/firebase', () => ({
   firebaseAuth: {
     get currentUser() { return mockCurrentUser; },
+    onAuthStateChanged: (callback: (user: typeof mockCurrentUser) => void) => {
+      callback(mockCurrentUser);
+      return () => {};
+    },
     createUserWithEmailAndPassword: (...args: unknown[]) => mockCreate(...args),
     signInWithEmailAndPassword: (...args: unknown[]) => mockEmailSignIn(...args),
     signInWithCredential: (...args: unknown[]) => mockCredentialSignIn(...args),
     signOut: () => mockSignOut(),
   },
-  firebaseDatabase: { ref: (path: string) => mockRef(path) },
+  firebaseDatabase: { ref: (path: string) => path === '.info/connected'
+    ? { on: jest.fn(), off: jest.fn() }
+    : mockRef(path) },
 }));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
@@ -225,21 +231,28 @@ it('lee una facultad elegida sin asignar género, avatar ni apodo', async () => 
 });
 
 it('hidrata identidad legada sin importar elecciones ni usar el campo antiguo para IDs nuevos', async () => {
+  mockCurrentUser = account;
   const key = 'burrito-user-storage';
   await AsyncStorage.setItem(key, JSON.stringify({
     version: 0,
     state: { uuid: account.uid, username: account.displayName, avatar: 'ingeniero', faculty: 'ingenieria-industrial', nickname: 'Anterior', isLoggedIn: true },
   }));
-  await useUserStore.persist.rehydrate();
+  let stop = () => {};
+  await act(async () => { stop = useUserStore.getState().observeSession(); });
   expect(useUserStore.getState()).toMatchObject({
     uuid: account.uid, username: account.displayName, avatar: null, faculty: null, nickname: null,
   });
 
-  useUserStore.getState().setAvatarStyle('mujer-01', 'odontologia');
-  const saved = JSON.parse((await AsyncStorage.getItem(key))!).state;
+  useUserStore.getState().login({ uid: account.uid, name: account.displayName, email: account.email,
+    preferences: { avatarPreferido: 'mujer-01', facultadPreferida: 'odontologia' },
+  });
+  await act(async () => {});
+  const saved = JSON.parse((await AsyncStorage.getItem('burrito-confirmed-profile'))!);
   expect(saved).toMatchObject({ avatarPreferido: 'mujer-01', facultadPreferida: 'odontologia' });
   expect(saved).not.toHaveProperty('avatar');
   expect(saved).not.toHaveProperty('nickname');
+  expect(JSON.parse((await AsyncStorage.getItem(key))!).state.avatar).toBe('ingeniero');
+  stop();
 });
 
 it.each(['permission-denied', 'network-error'])('una lectura %s no se trata como alta', async code => {

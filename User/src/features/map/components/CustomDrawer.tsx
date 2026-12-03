@@ -32,7 +32,7 @@ const DRAWER_WIDTH = width * 0.72;
 export const CustomDrawer = () => {
   const navigation = useNavigation<any>();
   const { isOpen, closeDrawer } = useDrawerStore() as any;
-  const { username, avatar, faculty, email, logout, nickname, setAvatarStyle } = useUserStore();
+  const { username, avatar, faculty, email, logout, nickname, savePreferences, isSavingPreferences } = useUserStore();
   const { isDarkMode, toggleTheme } = useThemeStore() as any; 
 
   const [avatarSheet,   setAvatarSheet]   = useState(false);
@@ -299,23 +299,34 @@ export const CustomDrawer = () => {
         </KeyboardAvoidingView>
       </Modal>
 
-      <AvatarOptionsSheet
+      {avatarSheet && <AvatarOptionsSheet
         visible={avatarSheet}
         avatar={avatar}
         faculty={faculty}
         dark={isDarkMode}
-        onSave={(nextAvatar, nextFaculty) => {
-          analytics().logEvent('avatar_cambiado', {
-            avatar_id: nextAvatar,
-            facultad: nextFaculty ?? 'sin_facultad',
-          });
-          if (nextFaculty !== faculty) {
-            analytics().logEvent('facultad_cambiada', { facultad: nextFaculty ?? 'sin_facultad' });
+        saving={isSavingPreferences}
+        onSave={async ({ avatarPreferido, facultadPreferida }) => {
+          const avatarChange = avatarPreferido !== avatar ? avatarPreferido : undefined;
+          const facultyChange = facultadPreferida !== faculty ? facultadPreferida : undefined;
+          try {
+            if (avatarChange || facultyChange) {
+              await savePreferences({ avatarPreferido: avatarChange, facultadPreferida: facultyChange });
+            }
+            setAvatarSheet(false);
+          } catch {
+            Alert.alert('No se guardaron los cambios', 'Comprueba tu conexión e inténtalo de nuevo.');
+            return;
           }
-          setAvatarStyle(nextAvatar, nextFaculty);
+          try {
+            if (avatarChange) await analytics().logEvent('avatar_cambiado', {
+              avatar_id: avatarChange,
+              facultad: facultyChange ?? faculty ?? 'sin_facultad',
+            });
+            if (facultyChange) await analytics().logEvent('facultad_cambiada', { facultad: facultyChange });
+          } catch {}
         }}
         onClose={() => setAvatarSheet(false)}
-      />
+      />}
     </View>
   );
 };
