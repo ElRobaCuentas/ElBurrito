@@ -43,10 +43,10 @@ const logBusSkinChange = async (skin: BusSkinId) => {
 export const CustomDrawer = () => {
   const navigation = useNavigation<any>();
   const { isOpen, closeDrawer } = useDrawerStore() as any;
-  const { username, avatar, faculty, taglineId, email, logout, savePreferences, isSavingPreferences } = useUserStore();
+  const { uuid, username, avatar, faculty, taglineId, email, logout, savePreferences, isSavingPreferences } = useUserStore();
   const { isDarkMode, toggleTheme } = useThemeStore() as any; 
 
-  const [avatarSheet,   setAvatarSheet]   = useState(false);
+  const [avatarSheet, setAvatarSheet] = useState<{ id: number; uid: typeof uuid } | null>(null);
   const [busSkinSheet, setBusSkinSheet] = useState(false);
   const busSkin = useBusSkinStore(state => state.skin);
   const [modalVisible,  setModalVisible]  = useState(false);
@@ -56,13 +56,17 @@ export const CustomDrawer = () => {
   const [appVersion,    setAppVersion]    = useState('');
 
   const logoutInFlight = useRef(false);
-  const avatarSaving   = useRef(false);
+  const avatarSheetId = useRef(0);
+  const savingAvatarSheet = useRef<typeof avatarSheet>(null);
   const translateX      = useSharedValue(-DRAWER_WIDTH - 50); 
   const backdropOpacity = useSharedValue(0);
 
   useEffect(() => {
     const onBackPress = () => {
-      if (isOpen) { closeDrawer(); return true; }
+      if (isOpen) {
+        if (!savingAvatarSheet.current) closeDrawer();
+        return true;
+      }
       return false;
     };
     const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);
@@ -80,10 +84,16 @@ export const CustomDrawer = () => {
     } else {
       translateX.value      = withSpring(-DRAWER_WIDTH - 50, { damping: 20, stiffness: 150 });
       backdropOpacity.value = withTiming(0, { duration: 300 });
-      setAvatarSheet(false);
+      const pendingSheet = savingAvatarSheet.current;
+      setAvatarSheet(current => current === pendingSheet ? current : null);
       setBusSkinSheet(false);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (savingAvatarSheet.current?.uid !== uuid) savingAvatarSheet.current = null;
+    setAvatarSheet(current => current?.uid === uuid ? current : null);
+  }, [uuid]);
 
   const animatedDrawerStyle   = useAnimatedStyle(() => ({ 
     transform: [{ translateX: translateX.value }], 
@@ -135,7 +145,7 @@ export const CustomDrawer = () => {
   };
 
   const handleLogout = async () => {
-    if (logoutInFlight.current) return;
+    if (logoutInFlight.current || savingAvatarSheet.current) return;
 
     logoutInFlight.current = true;
     closeDrawer();
@@ -163,7 +173,9 @@ export const CustomDrawer = () => {
 
   return (
     <View style={styles.overlay} pointerEvents="box-none">
-      <TouchableWithoutFeedback onPress={closeDrawer}>
+      <TouchableWithoutFeedback onPress={() => {
+        if (!savingAvatarSheet.current) closeDrawer();
+      }}>
         <Animated.View style={[styles.backdrop, animatedBackdropStyle, { display: isOpen ? 'flex' : 'none' }]} />
       </TouchableWithoutFeedback>
       
@@ -227,7 +239,10 @@ export const CustomDrawer = () => {
           </View>
 
           <Animated.View layout={Layout.springify()} style={[styles.menuCard, { backgroundColor: theme.card, marginTop: 12 }]}>
-            <TouchableOpacity style={styles.menuItemSpace} onPress={() => setAvatarSheet(true)}>
+            <TouchableOpacity style={styles.menuItemSpace} onPress={() => {
+              const next = { id: ++avatarSheetId.current, uid: uuid };
+              setAvatarSheet(current => current?.uid === uuid ? current : next);
+            }}>
               <View style={styles.row}>
                 <View style={[styles.iconCircle, { backgroundColor: COLORS.primary + '15' }]}>
                   <Icon name="account-edit-outline" size={20} color={COLORS.primary} />
@@ -323,8 +338,9 @@ export const CustomDrawer = () => {
         </KeyboardAvoidingView>
       </Modal>
 
-      {avatarSheet && <AvatarOptionsSheet
-        visible={avatarSheet}
+      {avatarSheet && avatarSheet.uid === uuid && <AvatarOptionsSheet
+        key={avatarSheet.id}
+        visible
         avatar={avatar}
         faculty={faculty}
         taglineId={taglineId ?? null}
@@ -332,16 +348,18 @@ export const CustomDrawer = () => {
         dark={isDarkMode}
         saving={isSavingPreferences}
         onSave={async changes => {
-          if (avatarSaving.current) return;
-          avatarSaving.current = true;
+          if (savingAvatarSheet.current === avatarSheet) return;
+          savingAvatarSheet.current = avatarSheet;
           try {
             if (Object.keys(changes).length) await savePreferences(changes);
-            setAvatarSheet(false);
+            setAvatarSheet(current => current === avatarSheet ? null : current);
           } catch {
-            Alert.alert('No se guardaron los cambios', 'Comprueba tu conexión e inténtalo de nuevo.');
+            if (savingAvatarSheet.current === avatarSheet) {
+              Alert.alert('No se guardaron los cambios', 'Comprueba tu conexión e inténtalo de nuevo.');
+            }
             return;
           } finally {
-            avatarSaving.current = false;
+            if (savingAvatarSheet.current === avatarSheet) savingAvatarSheet.current = null;
           }
           try {
             if (changes.avatarPreferido) await analytics().logEvent('avatar_cambiado', {
@@ -351,7 +369,11 @@ export const CustomDrawer = () => {
             if (changes.facultadPreferida) await analytics().logEvent('facultad_cambiada', { facultad: changes.facultadPreferida });
           } catch {}
         }}
-        onClose={() => setAvatarSheet(false)}
+        onClose={() => {
+          if (savingAvatarSheet.current !== avatarSheet) {
+            setAvatarSheet(current => current === avatarSheet ? null : current);
+          }
+        }}
       />}
 
       {busSkinSheet && (
