@@ -198,31 +198,25 @@ export const DEFAULT_AVATAR_ID: AvatarId = 'hombre-01';
 
 export const SILHOUETTE_AVATAR = 'silueta';
 export const SILHOUETTE_IMAGE = require('../../assets/avatars/silueta.jpeg');
+export const NO_FACULTY = 'sin-facultad';
 
-export const LEGACY_FACULTY_BY_AVATAR: Record<string, FacultyId> = {
-  ingeniero: 'ingenieria-industrial',
-  economista: 'ciencias-economicas',
-  salud: 'medicina-san-fernando',
-  humanidades: 'letras-ciencias-humanas',
-};
+export type AvatarPreference = AvatarId | typeof SILHOUETTE_AVATAR;
+export type FacultyPreference = FacultyId | typeof NO_FACULTY;
 
-const LEGACY_AVATAR_ID_TO_NEW: Record<string, AvatarId> = {
-  'avatar-01': 'hombre-01',
-  'avatar-02': 'mujer-01',
-  'avatar-03': 'hombre-02',
-  'avatar-04': 'mujer-02',
-  'avatar-05': 'hombre-03',
-  'avatar-06': 'mujer-03',
-  'avatar-07': 'hombre-04',
-  'avatar-08': 'mujer-04',
-};
+export interface ProfilePreferences {
+  avatarPreferido?: AvatarPreference;
+  facultadPreferida?: FacultyPreference;
+  personalizacionResuelta?: boolean;
+}
 
-const LEGACY_AVATAR_BY_FACULTY: Partial<Record<FacultyId, AvatarId>> = {
-  'ingenieria-industrial': 'hombre-01',
-  'ciencias-economicas': 'mujer-01',
-  'medicina-san-fernando': 'hombre-02',
-  'letras-ciencias-humanas': 'mujer-02',
-};
+export const LEGACY_AVATAR_IDS = ['ingeniero', 'salud', 'economista', 'humanidades'] as const;
+export type LegacyAvatarId = typeof LEGACY_AVATAR_IDS[number];
+
+// Solo para que 1.2.1 pueda leer el perfil; no es una preferencia.
+export const NEW_ACCOUNT_LEGACY_AVATAR: LegacyAvatarId = 'ingeniero';
+
+export const isLegacyAvatarId = (value: unknown): value is LegacyAvatarId =>
+  LEGACY_AVATAR_IDS.some(id => id === value);
 
 const AVATAR_IDS = new Set<string>(AVATARS.map(item => item.id));
 const FACULTY_IDS = new Set<string>(FACULTIES.map(item => item.id));
@@ -233,6 +227,22 @@ export const isAvatarId = (value: unknown): value is AvatarId =>
 export const isFacultyId = (value: unknown): value is FacultyId =>
   typeof value === 'string' && FACULTY_IDS.has(value);
 
+export const isAvatarPreference = (value: unknown): value is AvatarPreference =>
+  value === SILHOUETTE_AVATAR || isAvatarId(value);
+
+export const isFacultyPreference = (value: unknown): value is FacultyPreference =>
+  value === NO_FACULTY || isFacultyId(value);
+
+export const readProfilePreferences = (data: Record<string, unknown>): ProfilePreferences => {
+  const preferences: ProfilePreferences = {};
+  if (isAvatarPreference(data.avatarPreferido)) preferences.avatarPreferido = data.avatarPreferido;
+  if (isFacultyPreference(data.facultadPreferida)) preferences.facultadPreferida = data.facultadPreferida;
+  if (typeof data.personalizacionResuelta === 'boolean') {
+    preferences.personalizacionResuelta = data.personalizacionResuelta;
+  }
+  return preferences;
+};
+
 export const getAvatar = (id: AvatarId | null | undefined): AvatarOption =>
   AVATARS.find(item => item.id === id) ?? AVATARS[0];
 
@@ -242,8 +252,8 @@ export const getAvatarsByGender = (gender: AvatarGender): AvatarOption[] =>
 export const getFaculty = (id: FacultyId | null | undefined): FacultyOption | undefined =>
   FACULTIES.find(item => item.id === id);
 
-export const getAvatarGender = (id: AvatarId | null | undefined): AvatarGender =>
-  getAvatar(id).gender;
+export const getAvatarGender = (id: AvatarId | null | undefined): AvatarGender | undefined =>
+  AVATARS.find(item => item.id === id)?.gender;
 
 export const getFacultyTagline = (
   faculty: FacultyId | null | undefined,
@@ -254,22 +264,11 @@ export const getFacultyTagline = (
 };
 
 export interface NormalizedProfile {
-  avatar: AvatarId;
+  avatar: AvatarId | null;
   faculty: FacultyId | null;
 }
 
-export const normalizeProfile = (avatar: unknown, faculty: unknown): NormalizedProfile => {
-  const resolvedFaculty: FacultyId | null = isFacultyId(faculty)
-    ? faculty
-    : typeof avatar === 'string'
-      ? LEGACY_FACULTY_BY_AVATAR[avatar] ?? null
-      : null;
-
-  const legacyAvatar = typeof avatar === 'string' ? LEGACY_AVATAR_ID_TO_NEW[avatar] : undefined;
-  const facultyAvatar = resolvedFaculty ? LEGACY_AVATAR_BY_FACULTY[resolvedFaculty] : undefined;
-  const resolvedAvatar: AvatarId = isAvatarId(avatar)
-    ? avatar
-    : legacyAvatar ?? facultyAvatar ?? DEFAULT_AVATAR_ID;
-
-  return { avatar: resolvedAvatar, faculty: resolvedFaculty };
-};
+export const normalizeProfile = (avatar: unknown, faculty: unknown): NormalizedProfile => ({
+  avatar: isAvatarId(avatar) ? avatar : null,
+  faculty: isFacultyId(faculty) ? faculty : null,
+});

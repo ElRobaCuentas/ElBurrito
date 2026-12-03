@@ -9,12 +9,13 @@ import { AvatarPickerScreen }     from '../../features/auth/screen/AvatarPickerS
 import { ForgotPasswordScreen }   from '../../features/auth/screen/ForgotPasswordScreen';
 import { SignInScreen }           from '../../features/auth/screen/SignInScreen';
 import { SignUpScreen }           from '../../features/auth/screen/SignUpScreen';
+import { StudentSignInMethod }    from '../../features/auth/services/studentSession';
 export type RootStackParams = {
   WelcomeScreen:        undefined;
   SignInScreen:         undefined;
   SignUpScreen:         undefined;
   ForgotPasswordScreen: undefined;
-  AvatarPickerScreen:   { uid: string; displayName: string; email: string };
+  AvatarPickerScreen:   { uid: string; displayName: string; method: StudentSignInMethod };
   MainApp:              undefined;
 };
 

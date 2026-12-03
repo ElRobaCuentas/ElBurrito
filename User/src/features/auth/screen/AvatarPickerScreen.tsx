@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -11,52 +11,64 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { useRoute, RouteProp } from '@react-navigation/native';
+import { useNavigation, usePreventRemove, useRoute, RouteProp } from '@react-navigation/native';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import database from '@react-native-firebase/database';
 
 import { RootStackParams }        from '../../../app/navigations/StackNavigator';
-import { firebaseDatabase }       from '../../../shared/config/firebase';
-import { useUserStore }           from '../../../store/userStore';
+import { completeStudentProfile } from '../services/studentProfile';
+import { cancelStudentProfileConfirmation, enterStudentSession } from '../services/studentSession';
 import { COLORS }                 from '../../../shared/theme/colors';
 import { TYPOGRAPHY }             from '../../../shared/theme/typography';
-import { SILHOUETTE_AVATAR }      from '../../../shared/config/avatars';
 
 type RoutePropType = RouteProp<RootStackParams, 'AvatarPickerScreen'>;
 
 export const AvatarPickerScreen = () => {
   const route      = useRoute<RoutePropType>();
+  const navigation = useNavigation();
   const insets     = useSafeAreaInsets();
-  const { login }  = useUserStore();
 
-  const { uid, displayName, email } = route.params;
+  const { uid, displayName, method } = route.params;
 
   // ── Estado ────────────────────────────────────────────────────────────────
-  // Pre-rellenado con el nombre de Google, el usuario puede cambiarlo
+  // Pre-rellenado con el nombre de Auth si está disponible.
   const [username,   setUsername]   = useState(displayName ?? '');
   const [loading,    setLoading]    = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const operationInFlight = useRef(false);
+
+  usePreventRemove(true, async ({ data }) => {
+    if (operationInFlight.current) return;
+    operationInFlight.current = true;
+    setCancelling(true);
+    try {
+      await cancelStudentProfileConfirmation(uid, method);
+    } catch {
+      Alert.alert('No se pudo cancelar', 'No se pudo cerrar la sesión. Inténtalo de nuevo.');
+      return;
+    } finally {
+      operationInFlight.current = false;
+      setCancelling(false);
+    }
+    navigation.dispatch(data.action);
+  });
 
   // ── Confirmar ─────────────────────────────────────────────────────────────
   const handleConfirm = async () => {
+    if (operationInFlight.current) return;
     if (username.trim().length < 3) {
       Alert.alert('Nombre muy corto', 'Mínimo 3 caracteres.');
       return;
     }
+    operationInFlight.current = true;
     setLoading(true);
     try {
-      await firebaseDatabase.ref(`/usuarios/${uid}`).set({
-        nombre:         username.trim(),
-        avatar:         SILHOUETTE_AVATAR,
-        email:          email,
-        rol:            'estudiante',
-        ultimaConexion: database.ServerValue.TIMESTAMP,
-      });
-
-      login(uid, username.trim(), SILHOUETTE_AVATAR, email, 'estudiante', null);
+      const profile = await completeStudentProfile(uid, username);
+      enterStudentSession(profile, method);
     } catch {
       Alert.alert('Error', 'No se pudo guardar tu perfil. Inténtalo de nuevo.');
     } finally {
+      operationInFlight.current = false;
       setLoading(false);
     }
   };
@@ -81,7 +93,7 @@ export const AvatarPickerScreen = () => {
             style={styles.titleWrapper}
           >
             <Text style={styles.step}>ÚLTIMO PASO</Text>
-            <Text style={styles.title}>Personaliza{'\n'}tu perfil</Text>
+          <Text style={styles.title}>Confirma{'\n'}tu nombre</Text>
           </Animated.View>
 
           {/* CAMPO DE NOMBRE */}
@@ -112,15 +124,22 @@ export const AvatarPickerScreen = () => {
             style={styles.actionsWrapper}
           >
             <TouchableOpacity
-              style={[styles.btnConfirm, loading && styles.btnDisabled]}
+              style={[styles.btnConfirm, (loading || cancelling) && styles.btnDisabled]}
               activeOpacity={0.85}
               onPress={handleConfirm}
-              disabled={loading}
+              disabled={loading || cancelling}
             >
               {loading
                 ? <ActivityIndicator color="#FFF" />
                 : <Text style={styles.btnConfirmText}>¡Listo, vamos!</Text>
               }
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.btnCancel}
+              onPress={() => navigation.goBack()}
+              disabled={loading || cancelling}
+            >
+              <Text style={styles.btnCancelText}>Cancelar</Text>
             </TouchableOpacity>
           </Animated.View>
 
@@ -181,4 +200,6 @@ const styles = StyleSheet.create({
   },
   btnDisabled:    { opacity: 0.6 },
   btnConfirmText: { color: '#FFF', fontSize: 16, fontFamily: TYPOGRAPHY.primary.semiBold },
+  btnCancel: { alignItems: 'center', paddingVertical: 16 },
+  btnCancelText: { color: COLORS.primary, fontSize: 16, fontFamily: TYPOGRAPHY.primary.semiBold },
 });

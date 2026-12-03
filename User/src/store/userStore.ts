@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AvatarId,
   FacultyId,
-  SILHOUETTE_AVATAR,
+  ProfilePreferences,
   getAvatarGender,
   getFacultyTagline,
   normalizeProfile,
@@ -13,8 +13,8 @@ import {
 export type { AvatarId, FacultyId } from '../shared/config/avatars';
 
 const resolveNickname = (faculty: FacultyId | null, avatar: AvatarId | null): string | null => {
-  if (!faculty) return null;
-  return getFacultyTagline(faculty, getAvatarGender(avatar));
+  const gender = getAvatarGender(avatar);
+  return faculty && gender ? getFacultyTagline(faculty, gender) : null;
 };
 
 export interface UserState {
@@ -27,13 +27,15 @@ export interface UserState {
   rol: 'estudiante' | null;
   isLoggedIn: boolean;
   _hasHydrated: boolean;
-  login: (uuid: string, username: string, avatar: string | null, email?: string, rol?: string, faculty?: unknown) => void;
+  login: (uuid: string, username: string, preferences: ProfilePreferences, email: string | null) => void;
   logout: () => void;
   setAvatar: (avatar: AvatarId) => void;
   setFaculty: (faculty: FacultyId | null) => void;
   setAvatarStyle: (avatar: AvatarId, faculty: FacultyId | null) => void;
   setHasHydrated: (state: boolean) => void;
 }
+
+type PersistedUser = Partial<Pick<UserState, 'uuid' | 'username' | 'email' | 'rol' | 'isLoggedIn'>> & ProfilePreferences;
 
 export const useUserStore = create<UserState>()(
   persist(
@@ -48,30 +50,16 @@ export const useUserStore = create<UserState>()(
       isLoggedIn: false,
       _hasHydrated: false,
 
-      login: (uuid, username, avatar, email, _rol?, faculty?) => {
-        if (!avatar || avatar === SILHOUETTE_AVATAR) {
-          set({
-            uuid,
-            username,
-            avatar: null,
-            faculty: null,
-            email: email ?? null,
-            nickname: null,
-            rol: 'estudiante',
-            isLoggedIn: true,
-          });
-          return;
-        }
-
-        const profile = normalizeProfile(avatar, faculty);
+      login: (uuid, username, preferences, email) => {
+        const { avatar, faculty } = normalizeProfile(preferences.avatarPreferido, preferences.facultadPreferida);
 
         set({
           uuid,
           username,
-          avatar: profile.avatar,
-          faculty: profile.faculty,
-          email: email ?? null,
-          nickname: resolveNickname(profile.faculty, profile.avatar),
+          avatar,
+          faculty,
+          email,
+          nickname: resolveNickname(faculty, avatar),
           rol: 'estudiante',
           isLoggedIn: true,
         });
@@ -103,26 +91,33 @@ export const useUserStore = create<UserState>()(
       partialize: (state) => ({
         uuid: state.uuid,
         username: state.username,
-        avatar: state.avatar,
-        faculty: state.faculty,
-        nickname: state.nickname,
+        avatarPreferido: state.avatar ?? undefined,
+        facultadPreferida: state.faculty ?? undefined,
         email: state.email,
         rol: state.rol,
         isLoggedIn: state.isLoggedIn,
       }),
+      merge: (persisted, current) => {
+        const saved = persisted as PersistedUser | undefined;
+        // No interpretar avatar, facultad ni apodo del almacenamiento anterior como elecciones.
+        const { avatar, faculty } = normalizeProfile(saved?.avatarPreferido, saved?.facultadPreferida);
+        return {
+          ...current,
+          uuid: saved?.uuid ?? null,
+          username: saved?.username ?? null,
+          email: saved?.email ?? null,
+          rol: saved?.rol ?? null,
+          isLoggedIn: saved?.isLoggedIn === true,
+          avatar,
+          faculty,
+          nickname: resolveNickname(faculty, avatar),
+        };
+      },
       onRehydrateStorage: () => (state, error) => {
         if (error) {
           console.error("Error al leer el disco duro:", error);
         }
         const current = state ?? useUserStore.getState();
-        if (current.avatar) {
-          const profile = normalizeProfile(current.avatar, current.faculty);
-          useUserStore.setState({
-            avatar: profile.avatar,
-            faculty: profile.faculty,
-            nickname: resolveNickname(profile.faculty, profile.avatar),
-          });
-        }
         // Pase lo que pase, le decimos a App.tsx que ya terminamos de cargar
         current.setHasHydrated(true);
       },

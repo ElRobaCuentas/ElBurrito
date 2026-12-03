@@ -2,6 +2,7 @@ import {
   AVATARS, FACULTIES, DEFAULT_AVATAR_ID,
   getAvatar, getAvatarGender, getAvatarsByGender, getFaculty, getFacultyTagline,
   isAvatarId, isFacultyId, normalizeProfile,
+  isLegacyAvatarId, NEW_ACCOUNT_LEGACY_AVATAR, readProfilePreferences,
 } from '../src/shared/config/avatars';
 
 describe('catálogo de avatares y facultades', () => {
@@ -56,18 +57,15 @@ describe('taglines por facultad', () => {
   it('deriva el género desde el avatar', () => {
     expect(getAvatarGender('hombre-01')).toBe('hombre');
     expect(getAvatarGender('mujer-06')).toBe('mujer');
-    expect(getAvatarGender(null)).toBe('hombre');
+    expect(getAvatarGender(null)).toBeUndefined();
   });
 });
 
 describe('normalizeProfile', () => {
-  it.each([
-    ['ingeniero', 'ingenieria-industrial', 'hombre-01'],
-    ['economista', 'ciencias-economicas', 'mujer-01'],
-    ['salud', 'medicina-san-fernando', 'hombre-02'],
-    ['humanidades', 'letras-ciencias-humanas', 'mujer-02'],
-  ])('migra el avatar legacy %s', (legacy, faculty, avatar) => {
-    expect(normalizeProfile(legacy, undefined)).toEqual({ avatar, faculty });
+  it.each(['ingeniero', 'economista', 'salud', 'humanidades'])('acepta %s solo como ID legado', legacy => {
+    expect(isLegacyAvatarId(legacy)).toBe(true);
+    expect(readProfilePreferences({ avatar: legacy, facultad: 'odontologia' })).toEqual({});
+    expect(normalizeProfile(legacy, undefined)).toEqual({ avatar: null, faculty: null });
   });
 
   it('conserva avatar y facultad vigentes', () => {
@@ -77,17 +75,23 @@ describe('normalizeProfile', () => {
     });
   });
 
-  it('migra los ids del catálogo anterior', () => {
-    expect(normalizeProfile('avatar-08', null)).toEqual({
-      avatar: 'mujer-04',
-      faculty: null,
-    });
+  it.each(['avatar-08', 'silueta', 'inexistente', undefined, null])('no asigna un retrato si recibe %s', avatar => {
+    expect(normalizeProfile(avatar, 'odontologia')).toEqual({ avatar: null, faculty: 'odontologia' });
   });
 
-  it('descarta una facultad inválida y usa el avatar por defecto', () => {
-    expect(normalizeProfile('inexistente', 'inexistente')).toEqual({
-      avatar: DEFAULT_AVATAR_ID,
-      faculty: null,
+  it('valida la compatibilidad de alta sin confundir los catálogos', () => {
+    expect(NEW_ACCOUNT_LEGACY_AVATAR).toBe('ingeniero');
+    expect(isLegacyAvatarId(NEW_ACCOUNT_LEGACY_AVATAR)).toBe(true);
+    expect(isLegacyAvatarId('silueta')).toBe(false);
+    expect(isLegacyAvatarId('hombre-01')).toBe(false);
+  });
+
+  it('distingue elecciones explícitas de ausencia y descarta valores inválidos', () => {
+    expect(readProfilePreferences({})).toEqual({});
+    expect(readProfilePreferences({ avatarPreferido: 'silueta', facultadPreferida: 'sin-facultad', personalizacionResuelta: true })).toEqual({
+      avatarPreferido: 'silueta', facultadPreferida: 'sin-facultad', personalizacionResuelta: true,
     });
+    expect(readProfilePreferences({ avatarPreferido: 'ingeniero', facultadPreferida: null, personalizacionResuelta: 'true' })).toEqual({});
+    expect(normalizeProfile('mujer-04', 'inexistente')).toEqual({ avatar: 'mujer-04', faculty: null });
   });
 });
