@@ -1,6 +1,7 @@
 import type { PriorTrackingState, TrackingEvaluation, TrackingEvaluationConfig } from '../../src/domain/evaluateTracking.ts';
 import type { ReadResult, RtdbTarget } from './firebaseRtdb.ts';
 import { incidentStatements } from './trackingIncidents.ts';
+import { tripStatements } from './trackingTrips.ts';
 
 type MemoryErrorCode = 'memory-unavailable' | 'memory-read-failed' | 'memory-write-failed' |
   'memory-state-invalid' | 'memory-state-incompatible' | 'memory-conflict';
@@ -236,7 +237,9 @@ export async function saveTrackingCheck(
           SELECT 1 FROM tracking_state WHERE source_key = ? AND bus_id = ? AND last_check_id = ? AND revision = ?)`)
       .bind(key.sourceKey, key.busId, evaluatedAt - RETENTION_MS, checkId, key.sourceKey, key.busId, checkId, revision);
     const incidents = incidentStatements(db, key.sourceKey, key.busId, checkId, evaluatedAt, monitoringActive, evaluation, summary);
-    const results = await db.batch([stateWrite, historyWrite, prune, ...incidents]);
+    const trips = tripStatements(db, key.sourceKey, key.busId, checkId, evaluatedAt, previous, observedStart,
+      summary.source.status === 'ok' && summary.input.isActive === false);
+    const results = await db.batch([stateWrite, historyWrite, prune, ...incidents, ...trips]);
     if (results[0].meta.changes !== 1 || results[1].meta.changes !== 1) throw new MemoryError('memory-conflict');
     return { revision, checkId, reusedPrevious: previous !== null };
   } catch (error) {

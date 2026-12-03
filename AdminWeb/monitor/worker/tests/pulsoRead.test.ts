@@ -62,13 +62,13 @@ before(async () => {
   proxy = await getPlatformProxy<Env>({ configPath: path.join(root, 'wrangler.jsonc'), environment: 'memory-local',
     remoteBindings: false, envFiles: [], persist: { path: scratch } });
   db = proxy.env.PULSO_DB!;
-  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql']) {
+  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql', '0005_tracking_trips.sql']) {
     const sql = await readFile(path.join(root, 'migrations', name), 'utf8');
     await db.batch(sql.split(';').map(part => part.trim()).filter(Boolean).map(part => db.prepare(part)));
   }
 });
 beforeEach(async () => {
-  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks'].map(table => db.prepare(`DELETE FROM ${table}`)));
+  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks', 'tracking_trips'].map(table => db.prepare(`DELETE FROM ${table}`)));
 });
 after(async () => { await proxy?.dispose(); if (scratch) await rm(scratch, { recursive: true, force: true }); });
 
@@ -200,7 +200,7 @@ describe('lectura exclusiva de datos persistidos en D1 local real', () => {
     assert.equal(emptyRoot.activeIncidents[0].closedAt, null);
   });
   it('distingue D1 vacía de una comprobación guardada sin incidentes', async () => {
-    assert.deepEqual(await api(), { status: 200, body: { service: null, buses: [], activeIncidents: [], recentIncidents: [] } });
+    assert.deepEqual(await api(), { status: 200, body: { service: null, buses: [], activeIncidents: [], recentIncidents: [], trips: [] } });
     await check(NOW);
     const result = await api();
     assert.equal(result.status, 200);
@@ -286,7 +286,7 @@ describe('lectura exclusiva de datos persistidos en D1 local real', () => {
       assert.ok(!text.includes(secret), secret);
     }
     assert.deepEqual(((await api(NOW, { RTDB_NAMESPACE: 'demo-other' })).body),
-      { service: null, buses: [], activeIncidents: [], recentIncidents: [] });
+      { service: null, buses: [], activeIncidents: [], recentIncidents: [], trips: [] });
   });
   it('consulta solo SELECT y no altera snapshot, observaciones ni incidentes', async () => {
     await check(NOW);
@@ -298,8 +298,24 @@ describe('lectura exclusiva de datos persistidos en D1 local real', () => {
       batch: db.batch.bind(db),
     } as unknown as D1Database;
     assert.equal((await api(NOW + 240_000, { PULSO_DB: readOnly })).status, 200);
-    assert.equal(reads, 4);
+    assert.equal(reads, 5);
     assert.equal(await snapshot(), previous);
+  });
+  it('devuelve solo recorridos cerrados, cuenta solapamientos y aísla fallos del historial', async () => {
+    await check(NOW);
+    assert.deepEqual(((await api()).body as any).trips, []);
+    await check(NOW + 60_000, 'outage');
+    await check(NOW + 120_000, { isActive: false });
+    const loaded = await api(NOW + 120_000);
+    assert.deepEqual(((loaded.body as any).trips), [{ id: (loaded.body as any).trips[0].id,
+      busId: 'API-TEST', startedAt: NOW, endedAt: NOW + 120_000, durationMs: 120_000, incidentCount: 1 }]);
+    const brokenHistory = {
+      prepare(sql: string) { if (sql.includes('FROM tracking_trips')) throw new Error(); return db.prepare(sql); },
+      batch: db.batch.bind(db),
+    } as unknown as D1Database;
+    const degraded = await api(NOW + 120_000, { PULSO_DB: brokenHistory });
+    assert.equal(degraded.status, 200);
+    assert.deepEqual(degraded.body, { ...(loaded.body as object), trips: null });
   });
   it('no transforma D1 ausente, errores SQL ni observación faltante en un estado vacío', async () => {
     assert.deepEqual(await api(NOW, { PULSO_DB: undefined }), { status: 503, body: { error: 'read-not-configured' } });

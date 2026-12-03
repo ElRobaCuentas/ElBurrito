@@ -11,6 +11,7 @@ import { checkAge, closeLabels, formatDuration, formatMoment, incidentLabels, ob
   serviceAge, servicePresentation, stateLabels, tripLabels } from '../pulsoPresentation';
 import '../pulso.css';
 import { RemoteStopControl } from './RemoteStopControl';
+import { TripHistoryPanel } from './TripHistoryPanel';
 
 type View = { status: 'loading' } | { status: 'error'; error: PulsoQueryError } |
   { status: 'ready'; data: PulsoData; receivedAt: number; error?: PulsoQueryError };
@@ -228,5 +229,6 @@ export function PulsoScreen() {
         </div>
       </Card>
       : null}
+    {data ? <TripHistoryPanel trips={data.trips} /> : null}
   </div>;
 }

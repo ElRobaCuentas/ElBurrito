@@ -49,6 +49,15 @@ export interface PulsoData {
   buses: BusData[];
   activeIncidents: (Incident & { busId: string })[];
   recentIncidents: (Incident & { busId: string })[];
+  trips?: TripRecord[] | null;
+}
+export interface TripRecord {
+  id: string;
+  busId: string;
+  startedAt: number;
+  endedAt: number;
+  durationMs: number;
+  incidentCount: number;
 }
 export class PulsoQueryError extends Error {
   readonly denied: boolean;
@@ -63,6 +72,11 @@ const record = (v: unknown): v is Record<string, unknown> => typeof v === 'objec
 const time = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) > 0;
 const duration = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) >= 0;
 const busId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v);
+function validTrip(v: unknown): v is TripRecord {
+  return record(v) && typeof v.id === 'string' && v.id.length > 0 && busId(v.busId) &&
+    time(v.startedAt) && time(v.endedAt) && duration(v.durationMs) &&
+    v.durationMs === v.endedAt - v.startedAt && duration(v.incidentCount) && v.endedAt <= 8.64e15;
+}
 function validIncident(v: unknown): v is Incident {
   return record(v) && typeof v.id === 'string' && v.id.length > 0 &&
     ['tracking-interrupted', 'source-unavailable'].includes(String(v.kind)) &&
@@ -124,7 +138,11 @@ export function parsePulsoData(value: unknown): PulsoData {
   if ([...value.activeIncidents, ...value.recentIncidents].some(item => !busIds.has((item as { busId: string }).busId))) {
     throw new PulsoQueryError();
   }
-  return value as unknown as PulsoData;
+  const data = value as unknown as PulsoData;
+  if (value.trips === undefined) return data;
+  const trips = value.trips;
+  return { ...data, trips: Array.isArray(trips) && trips.length <= 200 && trips.every(validTrip) &&
+    new Set(trips.map(trip => trip.id)).size === trips.length ? trips : null };
 }
 
 export async function getPulso(

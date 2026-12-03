@@ -215,7 +215,23 @@
   white-space: normal;
 }
 
+.pulso-trip-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-5);
+}
+
+.pulso-trip-filters .field {
+  min-width: 0;
+  margin: 0;
+}
+
 @media (max-width: 700px) {
+  .pulso-trip-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .pulso-summary {
     grid-template-columns: 1fr;
   }
@@ -230,6 +246,9 @@
 }
 
 @media (max-width: 420px) {
+  .pulso-trip-filters {
+    grid-template-columns: 1fr;
+  }
   .pulso-details {
     grid-template-columns: 1fr;
   }

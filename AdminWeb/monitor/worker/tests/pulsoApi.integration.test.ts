@@ -80,7 +80,7 @@ before(async () => {
   db = (await runtime.getEnv()).PULSO_DB as D1Database;
 });
 beforeEach(async () => {
-  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state'].map(table => db.prepare(`DELETE FROM ${table}`)));
+  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'tracking_trips'].map(table => db.prepare(`DELETE FROM ${table}`)));
 });
 after(async () => { await harness?.close(); });
 
@@ -89,7 +89,7 @@ describe('API real en workerd, D1 local y reglas administrativas versionadas en 
     const response = await api();
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
-    assert.deepEqual(await response.json(), { service: null, buses: [], activeIncidents: [], recentIncidents: [] });
+    assert.deepEqual(await response.json(), { service: null, buses: [], activeIncidents: [], recentIncidents: [], trips: [] });
   });
   it('las reglas deniegan al usuario sin rol aunque envíe el UID de otro administrador', async () => {
     const response = await api(other.idToken, { 'X-User-Uid': administrator.localId, 'X-Pulso-Local': '1' });

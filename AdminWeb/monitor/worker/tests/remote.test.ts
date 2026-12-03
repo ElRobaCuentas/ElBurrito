@@ -73,14 +73,14 @@ before(async () => {
   proxy = await getPlatformProxy<Env>({ configPath: path.join(root, 'wrangler.jsonc'), environment: 'memory-local',
     remoteBindings: false, envFiles: [], persist: { path: scratch } });
   db = proxy.env.PULSO_DB!;
-  for (const file of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql']) {
+  for (const file of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql', '0005_tracking_trips.sql']) {
     const sql = await readFile(path.join(root, 'migrations', file), 'utf8');
     await db.batch(sql.split(';').map(v => v.trim()).filter(Boolean).map(v => db.prepare(v)));
   }
   globalThis.fetch = simulatedFetch;
 });
 beforeEach(async () => {
-  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks'].map(table => db.prepare(`DELETE FROM ${table}`)));
+  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks', 'tracking_trips'].map(table => db.prepare(`DELETE FROM ${table}`)));
   source = { isActive: true, timestamp: NOW, latitude: -12, longitude: -77 };
   sourceUnavailable = false;
   adminStatus = 200;

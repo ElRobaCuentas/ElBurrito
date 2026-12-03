@@ -58,13 +58,13 @@ before(async () => {
   await mkdir(parent, { recursive: true });
   scratch = await mkdtemp(path.join(parent, 'pulso-scheduled-'));
   await open();
-  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql']) {
+  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql', '0005_tracking_trips.sql']) {
     const sql = await readFile(path.join(root, 'migrations', name), 'utf8');
     await db.batch(sql.split(';').map(part => part.trim()).filter(Boolean).map(part => db.prepare(part)));
   }
 });
 beforeEach(async () => {
-  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks'].map(table => db.prepare(`DELETE FROM ${table}`)));
+  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks', 'tracking_trips'].map(table => db.prepare(`DELETE FROM ${table}`)));
 });
 after(async () => {
   await proxy?.dispose();

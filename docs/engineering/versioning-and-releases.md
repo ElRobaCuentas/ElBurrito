@@ -366,7 +366,10 @@ y la API vigente. Evidencia histórica: [PULSO §8](../architecture/pulso.md#8-o
   release de rollback y comprobar el contenido servido.
 - **PULSO:** revisar D1, estado y configuración antes de volver a otro Worker.
   Su rollback no revierte D1; el Worker anterior a `0003` no mantiene el inicio
-  observado. No borrar columnas, memoria ni incidentes para forzar compatibilidad.
+  observado y el anterior a `0005` no archiva recorridos. Al volver a `0005`, una
+  fila abierta ajena se marca `superseded=1` y no se completa el cierre perdido;
+  el índice abierto único no bloquea el recorrido siguiente. No borrar columnas,
+  memoria, recorridos ni incidentes para forzar compatibilidad.
 
 Conservar artefactos fallidos, hashes y evidencias; registrar qué entrega los
 sustituye y el resultado de recuperación, sin mover tags ni reemplazar backups.

@@ -151,7 +151,7 @@ describe('Central → proxy Vite → Worker real → misma D1 local', { timeout:
     assert.ok(await browser.evaluate(includes('Inicio observado')));
     assert.ok(await browser.evaluate(includes('Tiempo de recorrido')));
     assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-screen h2")].map(h => h.textContent)'),
-      ['Estado de PULSO', 'Estado del recorrido · SCREEN-INTEGRATION', 'Incidentes']);
+      ['Estado de PULSO', 'Estado del recorrido · SCREEN-INTEGRATION', 'Incidentes', 'Historial de recorridos']);
     const start = (await db.prepare('SELECT observed_trip_started_at FROM tracking_state').first())?.observed_trip_started_at;
     assert.ok(typeof start === 'number');
     assert.equal(await browser.evaluate(`document.querySelector('.pulso-summary .card:nth-child(2)').innerText.includes(new Intl.DateTimeFormat('es-PE', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Lima' }).format(${start}))`), true);
@@ -236,11 +236,11 @@ describe('Central → proxy Vite → Worker real → misma D1 local', { timeout:
     assert.equal(await browser.evaluate(includes('Tiempo de recorrido')), false);
     await evaluate({ isActive: false });
     await click('Actualizar');
-    await browser.waitFor(includes('Bus fuera de recorrido'));
-    assert.equal(await browser.evaluate(includes('Inicio observado')), false);
+    await browser.waitFor(includes('Sin recorridos activos'));
+    assert.equal(await browser.evaluate('document.querySelector(".pulso-summary").innerText.includes("Inicio observado")'), false);
     assert.equal(await browser.evaluate(includes('Tiempo de recorrido')), false);
     assert.equal(await browser.evaluate(includes('No aplica')), false);
-    assert.ok(await browser.evaluate(includes('Sin verificación independiente')));
+    assert.equal((await db.prepare('SELECT observed_trip_started_at FROM tracking_state').first())?.observed_trip_started_at, null);
     await evaluate({ isActive: true, timestamp: Date.now() });
     await click('Actualizar');
     await browser.waitFor(includes('0 min'));

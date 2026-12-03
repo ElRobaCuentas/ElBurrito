@@ -77,7 +77,7 @@ solicitud explícita.
 | Carpeta | Documentos |
 |---------|------------|
 | `architecture/` | [Visión general](architecture/overview.md), [flujos y componentes](architecture/flows.md), [ciclo y límites del tracking](architecture/tracking.md), [esquema RTDB](architecture/firebase-schema.md) y [PULSO](architecture/pulso.md). |
-| `adr/` | [Índice de decisiones](adr/README.md) y registros [003–011](adr/adr-003-011.md), [012–020](adr/adr-012-020.md), [021–026](adr/adr-021-026.md), [027–030](adr/adr-027-030.md), [031](adr/adr-031.md), [032](adr/adr-032.md) y [034](adr/adr-034.md). |
+| `adr/` | [Índice de decisiones](adr/README.md) y registros [003–011](adr/adr-003-011.md), [012–020](adr/adr-012-020.md), [021–026](adr/adr-021-026.md), [027–030](adr/adr-027-030.md), [031](adr/adr-031.md), [032](adr/adr-032.md), [033](adr/adr-033.md) y [034](adr/adr-034.md). |
 | `diagnostics/` | [Diagnóstico y bugs conocidos](diagnostics/troubleshooting.md), [deuda de lint de El Burrito](diagnostics/lint-debt.md) e [historial de bugs resueltos por app](diagnostics/resolved-bugs/). |
 | `engineering/` | [Flujo de trabajo](engineering/workflow.md), [verificación y cierre](engineering/verification-and-closure.md), [incorporación](engineering/onboarding.md) y [versionado y publicación](engineering/versioning-and-releases.md). |
 | `planning/` | [Alcance y estado del MVP](planning/mvp.md) y [prioridades posteriores](planning/roadmap.md). |

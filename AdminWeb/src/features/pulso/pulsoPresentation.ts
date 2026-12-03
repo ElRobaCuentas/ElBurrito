@@ -1,4 +1,4 @@
-import type { BusData, Classification, CloseReason, IncidentKind, LastCheck, ServiceState } from './services/pulso_service.ts';
+import type { BusData, Classification, CloseReason, IncidentKind, LastCheck, ServiceState, TripRecord } from './services/pulso_service.ts';
 
 export const stateLabels: Record<Classification, { label: string; tone: 'warning' | 'success' | 'neutral' | 'info' }> = {
   'source-unavailable': { label: 'Fuente inaccesible', tone: 'warning' },
@@ -52,6 +52,30 @@ export function formatDuration(ms: number): string {
   if (minutes < 60) return `${minutes} min ${seconds % 60} s`;
   const hours = Math.floor(minutes / 60);
   return `${hours} h ${minutes % 60} min`;
+}
+
+export const tripDurationLabels = ['Muy corto', 'Corta duración', 'Parcial', 'Prolongado'] as const;
+export function tripDurationClass(ms: number) {
+  return tripDurationLabels[ms < 300_000 ? 0 : ms < 3_600_000 ? 1 : ms < 21_600_000 ? 2 : 3];
+}
+
+const limaDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+export function tripHistory(trips: TripRecord[], from: string, to: string, classification: string) {
+  const days = new Map<string, { date: string; count: number; durationMs: number }>();
+  const records = trips.flatMap(trip => {
+    const date = limaDate.format(trip.startedAt);
+    const label = tripDurationClass(trip.durationMs);
+    if ((from && date < from) || (to && date > to) || (classification && label !== classification)) return [];
+    const total = days.get(date) ?? { date, count: 0, durationMs: 0 };
+    total.count++;
+    total.durationMs += trip.durationMs;
+    days.set(date, total);
+    return [{ ...trip, date, label }];
+  });
+  return { records, days: [...days.values()].sort((a, b) => b.date.localeCompare(a.date)) };
 }
 // Solo envejece la comprobación recibida; nunca reclasifica el seguimiento.
 export function checkAge(check: LastCheck, receivedAt: number, now: number) {
