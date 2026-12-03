@@ -1,4 +1,5 @@
 import React from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, BackHandler, Text, TextInput, TouchableOpacity } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 
@@ -13,6 +14,8 @@ import {
 } from '../src/store/userStore';
 import { useDrawerStore } from '../src/store/drawerStore';
 import { useThemeStore } from '../src/store/themeStore';
+import { useBusSkinStore } from '../src/store/busSkinStore';
+import { BusSkinSheet } from '../src/features/auth/components/BusSkinSheet';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
@@ -24,9 +27,8 @@ jest.mock('../src/shared/config/firebase', () => ({
 jest.mock('@react-native-firebase/auth', () => ({
   GoogleAuthProvider: { credential: jest.fn() },
 }));
-jest.mock('@react-native-firebase/analytics', () => () => ({
-  logEvent: jest.fn(),
-}));
+const mockLogEvent = jest.fn();
+jest.mock('@react-native-firebase/analytics', () => () => ({ logEvent: mockLogEvent }));
 jest.mock('@react-native-firebase/database', () => ({
   ServerValue: { TIMESTAMP: 0 },
 }));
@@ -501,6 +503,66 @@ describe('selector de facultades', () => {
       facultadPreferida: 'psicologia',
       personalizacionResuelta: true,
     });
+  });
+});
+
+describe('personalización del Burrito desde el Drawer', () => {
+  const key = '@burrito_bus_skin';
+
+  beforeEach(async () => {
+    await useBusSkinStore.getState().save('original');
+    jest.mocked(AsyncStorage.setItem).mockClear();
+  });
+
+  it('mantiene el editor de perfil y descarta la selección del bus al cancelar', async () => {
+    const renderer = await render(<CustomDrawer />);
+    expect(hasText(renderer, 'Personalizar perfil')).toBe(true);
+    await pressText(renderer, 'Personalizar El Burrito');
+    await pressLabel(renderer, 'Rojo');
+    await pressText(renderer, 'Cancelar');
+    expect(renderer.root.findAllByType(BusSkinSheet)).toHaveLength(0);
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+    expect(mockLogEvent).not.toHaveBeenCalled();
+
+    await pressText(renderer, 'Personalizar El Burrito');
+    const original = renderer.root.findAllByType(TouchableOpacity)
+      .find(button => button.props.accessibilityLabel === 'Original');
+    expect(original?.props.accessibilityState.selected).toBe(true);
+    await pressText(renderer, 'Cancelar');
+    await pressText(renderer, 'Personalizar perfil');
+    expect(hasText(renderer, 'Personaliza tu perfil')).toBe(true);
+  });
+
+  it('guarda solo en el dispositivo y registra únicamente el cambio confirmado', async () => {
+    const renderer = await render(<CustomDrawer />);
+    mockLogEvent.mockRejectedValueOnce(new Error('analytics unavailable'));
+    await pressText(renderer, 'Personalizar El Burrito');
+    await pressLabel(renderer, 'Rojo');
+    await pressText(renderer, 'Guardar');
+    expect(renderer.root.findAllByType(BusSkinSheet)).toHaveLength(0);
+    expect(await AsyncStorage.getItem(key)).toBe('rojo');
+    expect(storeState.savePreferences).not.toHaveBeenCalled();
+    expect(mockLogEvent).toHaveBeenCalledWith('bus_skin_cambiada', { skin: 'rojo' });
+
+    await pressText(renderer, 'Personalizar El Burrito');
+    await pressText(renderer, 'Guardar');
+    expect(mockLogEvent).toHaveBeenCalledTimes(1);
+    expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('mantiene el modal y el borrador tras un error de almacenamiento', async () => {
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('disk unavailable'));
+    const renderer = await render(<CustomDrawer />);
+    await pressText(renderer, 'Personalizar El Burrito');
+    await pressLabel(renderer, 'Rojo');
+    await pressText(renderer, 'Guardar');
+    expect(hasText(renderer, 'No se pudo guardar la selección. Inténtalo de nuevo.')).toBe(true);
+    expect(useBusSkinStore.getState().skin).toBe('original');
+    expect(mockLogEvent).not.toHaveBeenCalled();
+
+    await pressText(renderer, 'Guardar');
+    expect(renderer.root.findAllByType(BusSkinSheet)).toHaveLength(0);
+    expect(useBusSkinStore.getState().skin).toBe('rojo');
   });
 });
 

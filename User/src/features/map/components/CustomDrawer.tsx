@@ -25,9 +25,20 @@ import { useNavigation } from '@react-navigation/native';
 import { getProfilePresentation } from '../../auth/services/profilePresentation';
 import { AvatarOptionsSheet } from '../../auth/components/AvatarOptionsSheet';
 import { AvatarPreview } from '../../auth/components/AvatarPreview';
+import { BusSkinSheet } from '../../auth/components/BusSkinSheet';
+import { useBusSkinStore } from '../../../store/busSkinStore';
+import type { BusSkinId } from '../../../shared/config/busSkins';
 
 const { width } = Dimensions.get('window');
 const DRAWER_WIDTH = width * 0.72;
+
+const logBusSkinChange = async (skin: BusSkinId) => {
+  try {
+    await analytics().logEvent('bus_skin_cambiada', { skin });
+  } catch {
+    // Analytics no forma parte del guardado local.
+  }
+};
 
 export const CustomDrawer = () => {
   const navigation = useNavigation<any>();
@@ -36,6 +47,8 @@ export const CustomDrawer = () => {
   const { isDarkMode, toggleTheme } = useThemeStore() as any; 
 
   const [avatarSheet,   setAvatarSheet]   = useState(false);
+  const [busSkinSheet, setBusSkinSheet] = useState(false);
+  const busSkin = useBusSkinStore(state => state.skin);
   const [modalVisible,  setModalVisible]  = useState(false);
   const [rating,        setRating]        = useState(0);
   const [feedback,      setFeedback]      = useState('');
@@ -68,6 +81,7 @@ export const CustomDrawer = () => {
       translateX.value      = withSpring(-DRAWER_WIDTH - 50, { damping: 20, stiffness: 150 });
       backdropOpacity.value = withTiming(0, { duration: 300 });
       setAvatarSheet(false);
+      setBusSkinSheet(false);
     }
   }, [isOpen]);
 
@@ -223,6 +237,16 @@ export const CustomDrawer = () => {
               <Icon name="chevron-right" size={22} color={COLORS.primary} />
             </TouchableOpacity>
 
+            <TouchableOpacity style={styles.menuItemSpace} onPress={() => setBusSkinSheet(true)}>
+              <View style={styles.row}>
+                <View style={[styles.iconCircle, { backgroundColor: COLORS.primary + '15' }]}>
+                  <Icon name="bus" size={20} color={COLORS.primary} />
+                </View>
+                <Text style={[styles.menuText, { color: theme.text }]}>Personalizar El Burrito</Text>
+              </View>
+              <Icon name="chevron-right" size={22} color={COLORS.primary} />
+            </TouchableOpacity>
+
           </Animated.View>
 
 
@@ -329,6 +353,19 @@ export const CustomDrawer = () => {
         }}
         onClose={() => setAvatarSheet(false)}
       />}
+
+      {busSkinSheet && (
+        <BusSkinSheet
+          selected={busSkin}
+          dark={isDarkMode}
+          onSave={async nextSkin => {
+            if (await useBusSkinStore.getState().save(nextSkin)) {
+              logBusSkinChange(nextSkin);
+            }
+          }}
+          onClose={() => setBusSkinSheet(false)}
+        />
+      )}
     </View>
   );
 };

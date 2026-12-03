@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { selectPersonalizationResolved, useUserStore } from '../src/store/userStore';
+import { useBusSkinStore } from '../src/store/busSkinStore';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
@@ -156,6 +157,21 @@ it('Auth sin sesión invalida identidad y preferencias en disco incluso si el le
   expect(state()).toMatchObject({ _hasHydrated: true, isLoggedIn: false });
   await expect(AsyncStorage.getItem(PROFILE)).resolves.toBeNull();
   await expect(AsyncStorage.getItem(LEGACY)).resolves.toBeNull();
+});
+
+it('limpia el perfil al cerrar sesión y conserva el icono del dispositivo', async () => {
+  authChange(null);
+  authChange(a);
+  state().login(identity(a, 'Cuenta A'));
+  await useBusSkinStore.getState().save('rojo');
+  expect(state().isLoggedIn).toBe(true);
+
+  state().logout();
+  await flush();
+  expect(state().isLoggedIn).toBe(false);
+  await expect(AsyncStorage.getItem(PROFILE)).resolves.toBeNull();
+  await expect(AsyncStorage.getItem('@burrito_bus_skin')).resolves.toBe('rojo');
+  expect(useBusSkinStore.getState().skin).toBe('rojo');
 });
 
 it('conserva la última copia ante fallo de lectura y reintenta al recuperar la conexión', async () => {

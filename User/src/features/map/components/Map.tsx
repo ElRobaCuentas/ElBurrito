@@ -10,6 +10,8 @@ import { BurritoLocation } from '../types';
 import Reanimated, { FadeInDown, FadeOutDown, Easing } from 'react-native-reanimated';
 import ReactNativeHapticFeedback from "react-native-haptic-feedback";
 import analytics from '@react-native-firebase/analytics';
+import { BUS_SKINS, getBusSkinIconName } from '../../../shared/config/busSkins';
+import { useBusSkinStore } from '../../../store/busSkinStore';
 
 import { MAPBOX_PUBLIC_TOKEN } from '@env'; 
 
@@ -56,7 +58,12 @@ interface MapProps {
   isDarkMode: boolean;
 }
 
+const BUS_SKIN_IMAGES = Object.fromEntries(
+  BUS_SKINS.map(skin => [getBusSkinIconName(skin.id), skin.mapImage]),
+);
+
 export const Map = ({ locations, isDarkMode }: MapProps) => {
+  const busIcon = useBusSkinStore(state => getBusSkinIconName(state.skin));
   const cameraRef = useRef<Mapbox.Camera>(null);
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const { command, setCommand } = useMapStore();
@@ -267,8 +274,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
           }} 
         />
         
-        {/* Solo cargamos la imagen del bus */}
-        <Mapbox.Images images={{ busIcon: require('../../../assets/bus.png') }} />
+        <Mapbox.Images images={BUS_SKIN_IMAGES} />
         
         <Mapbox.ShapeSource id="routeSource" shape={RUTA_GEOJSON}>
           <Mapbox.LineLayer 
@@ -350,7 +356,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
             <Mapbox.SymbolLayer 
               id="busLayer" 
               style={{ 
-                iconImage: 'busIcon', 
+                iconImage: busIcon,
                 iconSize: 0.08, 
                 iconRotate: currentHeading, 
                 iconRotationAlignment: 'map', 
