@@ -1,7 +1,6 @@
 import database from '@react-native-firebase/database';
 
 import { firebaseAuth, firebaseDatabase } from '../../../shared/config/firebase';
-import { describeError, profileDebug } from './profileDebug';
 import {
   NEW_ACCOUNT_LEGACY_AVATAR,
   ProfilePreferences,
@@ -71,9 +70,7 @@ export const readStudentProfile = async (uid: string, signal?: AbortSignal): Pro
       }),
     ]);
     const user = requireStudentSession(uid);
-    const parsed = parseProfile(uid, snapshot.val(), user.email);
-    profileDebug('profile:read:result', { status: parsed.status });
-    return parsed;
+    return parseProfile(uid, snapshot.val(), user.email);
   } finally {
     clearTimeout(timer);
     if (abort) signal?.removeEventListener('abort', abort);
@@ -125,30 +122,18 @@ export const updateStudentPreferences = async (
   changes: StudentPreferencePatch,
   confirmed: ProfilePreferences,
 ): Promise<void> => {
-  try {
-    requireStudentSession(uid);
-  } catch (error) {
-    profileDebug('update:blocked', {
-      reason: 'session-changed',
-      ...describeError(error),
-    });
-    throw error;
-  }
-  const startedAt = Date.now();
-  const inputFields = Object.keys(changes);
+  requireStudentSession(uid);
   const patch: StudentPreferencePatch = {};
   const { avatarPreferido, facultadPreferida, personalizacionResuelta } = changes;
 
   if (avatarPreferido !== undefined) {
     if (!isAvatarPreference(avatarPreferido)) {
-      profileDebug('update:invalid', { reason: 'avatar', inputFields });
       throw new Error('Avatar no válido.');
     }
     patch.avatarPreferido = avatarPreferido;
   }
   if (facultadPreferida !== undefined) {
     if (!isSelectableFacultyPreference(facultadPreferida)) {
-      profileDebug('update:invalid', { reason: 'faculty', inputFields });
       throw new Error('Facultad no válida.');
     }
     patch.facultadPreferida = facultadPreferida;
@@ -161,45 +146,13 @@ export const updateStudentPreferences = async (
       patch.avatarPreferido ?? confirmed.avatarPreferido,
       patch.facultadPreferida ?? confirmed.facultadPreferida,
     )) {
-      profileDebug('update:invalid', { reason: 'tagline', inputFields });
       throw new Error('Apodo no válido.');
     }
     // RTDB interpreta null dentro de update como eliminación del campo.
     patch.apodoPreferido = id;
   }
 
-  const fields = Object.keys(patch);
-  if (!fields.length) {
-    profileDebug('update:skip', { reason: 'empty-patch', inputFields });
-  } else {
-    try {
-      profileDebug('update:firebase:start', { path: '/usuarios/{uid}', fields });
-      await profileRef(uid).update(patch);
-      profileDebug('update:firebase:success', {
-        fields,
-        durationMs: Date.now() - startedAt,
-      });
-    } catch (error) {
-      profileDebug('update:firebase:error', {
-        path: '/usuarios/{uid}',
-        fields,
-        durationMs: Date.now() - startedAt,
-        ...describeError(error),
-      });
-      throw error;
-    }
-  }
+  if (Object.keys(patch).length) await profileRef(uid).update(patch);
 
-  try {
-    requireStudentSession(uid);
-    profileDebug('update:post-session-ok', {
-      durationMs: Date.now() - startedAt,
-    });
-  } catch (error) {
-    profileDebug('update:post-session-lost', {
-      durationMs: Date.now() - startedAt,
-      ...describeError(error),
-    });
-    throw error;
-  }
+  requireStudentSession(uid);
 };
