@@ -12,6 +12,7 @@ import { StackNavigator } from './navigations/StackNavigator';
 import { useUserStore } from '../store/userStore'; 
 import { useThemeStore } from '../store/themeStore'; 
 import BootSplash from 'react-native-bootsplash';
+import { useBusSkinStore } from '../store/busSkinStore';
 
 GoogleSignin.configure({
   webClientId: GOOGLE_WEB_CLIENT_ID,
@@ -63,6 +64,10 @@ const App = () => {
   }, [loadThemeFromStorage]);
 
   useEffect(() => useUserStore.getState().observeSession(), []);
+
+  useEffect(() => {
+    useBusSkinStore.getState().restore();
+  }, []);
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#00AEEF' }}>
