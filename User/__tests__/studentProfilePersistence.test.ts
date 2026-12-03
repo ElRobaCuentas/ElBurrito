@@ -87,7 +87,7 @@ it('conserva una facultad histórica excluida sin modificar la preferencia remot
 
   await state().savePreferences({ avatarPreferido: 'mujer-02' });
   await flush();
-  expect(mockUpdate).toHaveBeenCalledWith({ avatarPreferido: 'mujer-02' });
+  expect(mockUpdate).toHaveBeenCalledWith({ avatarPreferido: 'mujer-02', apodoPreferido: null });
   expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!)).toMatchObject({
     avatarPreferido: 'mujer-02',
     facultadPreferida: 'farmacia-bioquimica',
@@ -221,7 +221,7 @@ it('guarda exclusivamente campos modificados y espera confirmación antes de act
 
   const saving = state().savePreferences({ avatarPreferido: 'mujer-02', facultadPreferida: 'odontologia' });
   await flush();
-  expect(mockUpdate).toHaveBeenCalledWith({ facultadPreferida: 'odontologia' });
+  expect(mockUpdate).toHaveBeenCalledWith({ facultadPreferida: 'odontologia', apodoPreferido: null });
   expect(state()).toMatchObject({ isSavingPreferences: true, faculty: null });
   expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!)).not.toHaveProperty('facultadPreferida');
 
@@ -309,12 +309,85 @@ it('distingue guardar elecciones explícitas de omitir y no persiste apodo ni es
   state().login(identity(a, 'Cuenta A'));
   await state().savePreferences({ avatarPreferido: 'silueta', facultadPreferida: 'sin-facultad', personalizacionResuelta: true });
   await flush();
-  expect(mockUpdate).toHaveBeenCalledWith({ avatarPreferido: 'silueta', facultadPreferida: 'sin-facultad', personalizacionResuelta: true });
+  expect(mockUpdate).toHaveBeenCalledWith({ avatarPreferido: 'silueta', facultadPreferida: 'sin-facultad', apodoPreferido: null, personalizacionResuelta: true });
   expect(selectPersonalizationResolved(state())).toBe(true);
   const cached = JSON.parse((await AsyncStorage.getItem(PROFILE))!);
   expect(cached).not.toHaveProperty('avatar');
   expect(cached).not.toHaveProperty('nickname');
+  expect(cached).not.toHaveProperty('apodoPreferido');
   expect(cached).toMatchObject({ avatarPreferido: 'silueta', facultadPreferida: 'sin-facultad' });
+});
+
+describe('preferencia confirmada de apodo', () => {
+  const selection = { avatarPreferido: 'hombre-04', facultadPreferida: 'odontologia', apodoPreferido: 'modo-brackets' } as const;
+
+  const confirmProfile = async () => {
+    mockRead.mockResolvedValue(remote({ nombre: 'Cuenta A', ...selection }));
+    authChange(a);
+    connectionChange(true);
+    await flush();
+  };
+
+  it('restaura el ID de la caché y luego aplica el ID confirmado de Firebase sin escribir', async () => {
+    await AsyncStorage.setItem(PROFILE, JSON.stringify({ uid: a.uid, name: 'Cuenta A', ...selection }));
+    authChange(a);
+    await flush();
+    expect(state()).toMatchObject({ taglineId: 'modo-brackets', nickname: 'Modo brackets' });
+    mockRead.mockResolvedValue(remote({ nombre: 'Cuenta A', ...selection, apodoPreferido: 'don-colmillo' }));
+    connectionChange(true);
+    await flush();
+    expect(state()).toMatchObject({ taglineId: 'don-colmillo', nickname: 'Don Colmillo', profileStatus: 'confirmed' });
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('guarda solo el apodo, sin publicar el borrador antes de confirmarlo', async () => {
+    await confirmProfile();
+    const write = deferred<void>();
+    mockUpdate.mockReturnValueOnce(write.promise);
+    const saving = state().savePreferences({ apodoPreferido: 'don-colmillo' });
+    await flush();
+    expect(mockUpdate).toHaveBeenCalledWith({ apodoPreferido: 'don-colmillo' });
+    expect(state().taglineId).toBe('modo-brackets');
+    expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!)).toMatchObject(selection);
+    write.resolve();
+    await saving;
+    await flush();
+    expect(state().taglineId).toBe('don-colmillo');
+    expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!)).toMatchObject({
+      ...selection, apodoPreferido: 'don-colmillo',
+    });
+  });
+
+  it('guarda avatar, facultad y apodo en una única actualización del perfil', async () => {
+    await confirmProfile();
+    const changes = { avatarPreferido: 'mujer-03', facultadPreferida: 'psicologia', apodoPreferido: 'mente-maestra' } as const;
+    await state().savePreferences(changes);
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUpdate).toHaveBeenCalledWith(changes);
+    expect(state()).toMatchObject({ avatar: 'mujer-03', faculty: 'psicologia', taglineId: 'mente-maestra' });
+  });
+
+  it.each([
+    { avatarPreferido: 'silueta-femenina' }, { facultadPreferida: 'sin-facultad' },
+  ] as const)('elimina el apodo remoto con null al guardar %j y omite el campo en la caché', async changes => {
+    await confirmProfile();
+    await state().savePreferences(changes);
+    await flush();
+    expect(mockUpdate).toHaveBeenCalledWith({ ...changes, apodoPreferido: null });
+    expect(state()).toMatchObject({ taglineId: null, nickname: null });
+    expect(state().preferences).not.toHaveProperty('apodoPreferido');
+    expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!)).not.toHaveProperty('apodoPreferido');
+  });
+
+  it('rechaza IDs incompatibles y conserva la última elección confirmada si falla RTDB', async () => {
+    await confirmProfile();
+    await expect(state().savePreferences({ apodoPreferido: 'reina-del-taladro' })).rejects.toThrow('Apodo no válido.');
+    expect(mockUpdate).not.toHaveBeenCalled();
+    mockUpdate.mockRejectedValueOnce(new Error('rechazado'));
+    await expect(state().savePreferences({ apodoPreferido: 'don-colmillo' })).rejects.toThrow('rechazado');
+    expect(state()).toMatchObject({ taglineId: 'modo-brackets', nickname: 'Modo brackets', isSavingPreferences: false });
+    expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!)).toMatchObject(selection);
+  });
 });
 
 it('retiene una omisión rechazada y reintenta solo el marcador al reconectar', async () => {

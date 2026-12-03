@@ -1,3 +1,5 @@
+import { getSelectableTaglines } from './facultyTaglines';
+
 export type AvatarId =
   | 'hombre-01'
   | 'hombre-02'
@@ -266,6 +268,7 @@ export type FacultyPreference = FacultyId | typeof NO_FACULTY;
 export interface ProfilePreferences {
   avatarPreferido?: AvatarPreference;
   facultadPreferida?: FacultyPreference;
+  apodoPreferido?: string;
   personalizacionResuelta?: boolean;
 }
 
@@ -315,6 +318,8 @@ export const readProfilePreferences = (data: Record<string, unknown>): ProfilePr
   const preferences: ProfilePreferences = {};
   if (isAvatarPreference(data.avatarPreferido)) preferences.avatarPreferido = data.avatarPreferido;
   if (isFacultyPreference(data.facultadPreferida)) preferences.facultadPreferida = data.facultadPreferida;
+  const { taglineId } = normalizeProfile(preferences.avatarPreferido, preferences.facultadPreferida, data.apodoPreferido);
+  if (taglineId !== null) preferences.apodoPreferido = taglineId;
   if (typeof data.personalizacionResuelta === 'boolean') {
     preferences.personalizacionResuelta = data.personalizacionResuelta;
   }
@@ -342,17 +347,37 @@ export const getProfileAvatar = (avatar: unknown): ProfileAvatar | null =>
 export const getFacultyTagline = (
   faculty: FacultyId | null | undefined,
   category: AvatarCategory,
+  taglineId?: string | null,
 ): string | null => {
   const option = getFaculty(faculty);
-  return option ? option.tagline[category] : null;
+  const catalog = getFacultyTaglines(faculty, category);
+  return catalog.find(item => item.id === taglineId)?.text ?? option?.tagline[category] ?? null;
+};
+
+export const getFacultyTaglines = (faculty: FacultyId | null | undefined, category: AvatarCategory) => {
+  const option = getFaculty(faculty);
+  return option && isSelectableFacultyId(option.id)
+    ? getSelectableTaglines(option.id, category, option.tagline[category])
+    : [];
+};
+
+export const getPortraitCategory = (avatar: unknown): AvatarCategory | undefined =>
+  isAvatarId(avatar) ? getAvatar(avatar).category : undefined;
+
+export const isProfileTagline = (value: unknown, avatar: unknown, faculty: unknown): value is string => {
+  const category = getPortraitCategory(avatar);
+  return typeof value === 'string' && category !== undefined && isSelectableFacultyId(faculty)
+    && getFacultyTaglines(faculty, category).some(item => item.id === value);
 };
 
 export interface NormalizedProfile {
   avatar: ProfileAvatar | null;
   faculty: FacultyId | null;
+  taglineId: string | null;
 }
 
-export const normalizeProfile = (avatar: unknown, faculty: unknown): NormalizedProfile => ({
+export const normalizeProfile = (avatar: unknown, faculty: unknown, taglineId?: unknown): NormalizedProfile => ({
   avatar: getProfileAvatar(avatar),
   faculty: isFacultyId(faculty) ? faculty : null,
+  taglineId: isProfileTagline(taglineId, avatar, faculty) ? taglineId : null,
 });

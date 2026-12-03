@@ -11,6 +11,9 @@ import {
   getAvatarCategory,
   getAvatarsByCategory,
   getFaculty,
+  getFacultyTagline,
+  getFacultyTaglines,
+  getPortraitCategory,
   isAvatarId,
 } from '../../../shared/config/avatars';
 import { COLORS } from '../../../shared/theme/colors';
@@ -22,10 +25,12 @@ import { FacultyPickerSheet } from './FacultyPickerSheet';
 interface ProfileEditorProps {
   avatar: ProfileAvatar | null;
   faculty: FacultyId | null;
+  taglineId: string | null;
   name?: string | null;
   dark?: boolean;
   onAvatarChange: (avatar: ProfileAvatar) => void;
   onFacultyChange: (faculty: SelectableFacultyId | null) => void;
+  onTaglineChange: (taglineId: string | null) => void;
 }
 
 const AVATAR_CATEGORIES = [
@@ -36,10 +41,12 @@ const AVATAR_CATEGORIES = [
 export const ProfileEditor = ({
   avatar,
   faculty,
+  taglineId,
   name,
   dark = false,
   onAvatarChange,
   onFacultyChange,
+  onTaglineChange,
 }: ProfileEditorProps) => {
   const [categoryOverride, setCategoryOverride] = useState<AvatarCategory | null>(null);
   const [facultyVisible, setFacultyVisible] = useState(false);
@@ -47,7 +54,8 @@ export const ProfileEditor = ({
   const palette = dark ? darkPalette : lightPalette;
   const category = categoryOverride ?? getAvatarCategory(avatar) ?? DEFAULT_AVATAR_CATEGORY;
   const hasPortrait = isAvatarId(avatar);
-  const presentation = getProfilePresentation(avatar, faculty);
+  const portraitCategory = getPortraitCategory(avatar);
+  const presentation = getProfilePresentation(avatar, faculty, taglineId);
   const options = getAvatarsByCategory(category);
   const facultyOption = faculty ? getFaculty(faculty) : undefined;
 
@@ -55,6 +63,28 @@ export const ProfileEditor = ({
     if (next === category) return;
     setCategoryOverride(next);
     if (!hasPortrait) onAvatarChange(SILHOUETTES[next].id);
+  };
+
+  const selectPortrait = (id: ProfileAvatar, nextCategory: AvatarCategory) => {
+    const catalog = getFacultyTaglines(faculty, nextCategory);
+    let nextTagline: string | null = catalog.length ? catalog[0].id : null;
+    if (portraitCategory === nextCategory && catalog.length > 1) {
+      const currentIndex = Math.max(0, catalog.findIndex(item => item.id === taglineId));
+      nextTagline = catalog[(currentIndex + 1) % catalog.length].id;
+    } else if (portraitCategory && catalog.length > 1) {
+      const previousText = getFacultyTagline(faculty, portraitCategory, taglineId);
+      if (catalog[0].text === previousText) {
+        nextTagline = catalog.find(item => item.text !== previousText)?.id ?? null;
+      }
+    }
+    onAvatarChange(id);
+    onTaglineChange(nextTagline);
+  };
+
+  const selectFaculty = (next: SelectableFacultyId | null) => {
+    if (next === faculty) return;
+    onFacultyChange(next);
+    onTaglineChange(portraitCategory ? getFacultyTaglines(next, portraitCategory)[0]?.id ?? null : null);
   };
 
   return (
@@ -94,7 +124,10 @@ export const ProfileEditor = ({
           accessibilityRole="button"
           accessibilityLabel="Quitar avatar"
           style={styles.clearAvatar}
-          onPress={() => onAvatarChange(SILHOUETTES[category].id)}
+          onPress={() => {
+            onAvatarChange(SILHOUETTES[category].id);
+            onTaglineChange(null);
+          }}
         >
           <Icon name="close" size={16} color={COLORS.primary} />
           <Text style={styles.clearOptionText}>Quitar avatar</Text>
@@ -137,7 +170,7 @@ export const ProfileEditor = ({
             accessibilityLabel={item.label}
             accessibilityState={{ selected: avatar === item.id }}
             style={styles.gridItem}
-            onPress={() => onAvatarChange(item.id)}
+            onPress={() => selectPortrait(item.id, item.category)}
           >
             <AvatarPreview avatar={item.id} style={styles.gridPreview} />
             {avatar === item.id && (
@@ -151,6 +184,11 @@ export const ProfileEditor = ({
           </TouchableOpacity>
         ))}
       </View>
+      {portraitCategory && getFacultyTaglines(faculty, portraitCategory).length > 1 && (
+        <Text style={[styles.previewSubtitle, styles.taglineHint, palette.subText]}>
+          Toca un avatar para cambiar tu apodo
+        </Text>
+      )}
 
       <View style={[styles.facultyRow, palette.segment]}>
         <TouchableOpacity
@@ -176,7 +214,7 @@ export const ProfileEditor = ({
             accessibilityRole="button"
             accessibilityLabel="Quitar facultad"
             style={styles.clearFaculty}
-            onPress={() => onFacultyChange(null)}
+            onPress={() => selectFaculty(null)}
           >
             <Icon name="close-circle" size={16} color={COLORS.primary} />
             <Text style={styles.clearOptionText}>Quitar</Text>
@@ -187,7 +225,7 @@ export const ProfileEditor = ({
       <FacultyPickerSheet
         visible={facultyVisible}
         selected={faculty}
-        onSelect={id => onFacultyChange(id)}
+        onSelect={selectFaculty}
         onClose={() => setFacultyVisible(false)}
         dark={dark}
       />
@@ -231,6 +269,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 4,
   },
+  taglineHint: { marginBottom: 12 },
   sectionLabel: {
     fontSize: 13,
     fontFamily: TYPOGRAPHY.primary.semiBold,

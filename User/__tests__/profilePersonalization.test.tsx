@@ -93,6 +93,7 @@ interface StoreState {
   username: string;
   avatar: string | null;
   faculty: string | null;
+  taglineId: string | null;
   email: string;
   logout: jest.Mock;
   savePreferences: jest.Mock;
@@ -107,6 +108,7 @@ const setStore = (overrides: Partial<StoreState> = {}) => {
     username: 'Ana',
     avatar: null,
     faculty: null,
+    taglineId: null,
     email: 'ana@example.invalid',
     logout: jest.fn(),
     savePreferences: jest.fn().mockResolvedValue(undefined),
@@ -252,6 +254,41 @@ describe('presentación del perfil', () => {
 });
 
 describe('pantalla de personalización', () => {
+  it('recorre las cuatro opciones con el mismo retrato y con otros de su categoría', async () => {
+    const renderer = await render(<ProfilePersonalizationScreen />);
+    await selectFaculty(renderer, 'Facultad de Odontología');
+    expect(hasText(renderer, 'Toca un avatar para cambiar tu apodo')).toBe(false);
+    for (const [label, expected] of [
+      ['Avatar 1', 'CAZA-MUELAS'], ['Avatar 1', 'REY DEL TALADRO'],
+      ['Avatar 3', 'MODO BRACKETS'], ['Avatar 3', 'DON COLMILLO'], ['Avatar 2', 'CAZA-MUELAS'],
+    ]) {
+      await pressLabel(renderer, label);
+      expect(hasText(renderer, expected)).toBe(true);
+    }
+    expect(hasText(renderer, 'Toca un avatar para cambiar tu apodo')).toBe(true);
+    await pressText(renderer, 'Guardar y continuar');
+    expect(storeState.savePreferences).toHaveBeenCalledWith({
+      avatarPreferido: 'hombre-02', facultadPreferida: 'odontologia',
+      apodoPreferido: 'caza-muelas', personalizacionResuelta: true,
+    });
+  });
+
+  it('mantiene el apodo al filtrar, evita repetirlo al cambiar de retrato de categoría y reinicia al cambiar de facultad', async () => {
+    setStore({ avatar: 'hombre-01', faculty: 'odontologia' });
+    const renderer = await render(<ProfilePersonalizationScreen />);
+    await pressText(renderer, 'Femenino');
+    expect(hasText(renderer, 'CAZA-MUELAS')).toBe(true);
+    await pressLabel(renderer, 'Avatar 1');
+    expect(hasText(renderer, 'REINA DEL TALADRO')).toBe(true);
+    await pressLabel(renderer, 'Avatar 2');
+    expect(hasText(renderer, 'MODO BRACKETS')).toBe(true);
+    await selectFaculty(renderer, 'Facultad de Psicología');
+    expect(hasText(renderer, 'TE PSICOANALIZO')).toBe(true);
+    await pressText(renderer, 'Omitir por ahora');
+    expect(storeState.omitPersonalization).toHaveBeenCalledTimes(1);
+    expect(storeState.savePreferences).not.toHaveBeenCalled();
+  });
+
   it('permite guardar sin elegir nada y solo marca la resolución', async () => {
     const renderer = await render(<ProfilePersonalizationScreen />);
     expect(hasText(renderer, 'ESTUDIANTE')).toBe(true);
@@ -472,6 +509,47 @@ describe('edición desde el Drawer', () => {
     await pressText(renderer, 'Personalizar perfil');
     expect(hasText(renderer, 'Personaliza tu perfil')).toBe(true);
   };
+
+  it('presenta la elección confirmada, descarta la rotación al cancelar y puede guardar solo el apodo', async () => {
+    setStore({ avatar: 'hombre-01', faculty: 'odontologia', taglineId: 'modo-brackets' });
+    const renderer = await render(<CustomDrawer />);
+    expect(hasText(renderer, 'MODO BRACKETS')).toBe(true);
+    await openEditor(renderer);
+    await pressLabel(renderer, 'Avatar 1');
+    expect(hasText(renderer, 'DON COLMILLO')).toBe(true);
+    await pressText(renderer, 'Cancelar');
+    expect(hasText(renderer, 'DON COLMILLO')).toBe(false);
+    expect(storeState.savePreferences).not.toHaveBeenCalled();
+    await openEditor(renderer);
+    await pressLabel(renderer, 'Avatar 1');
+    await pressText(renderer, 'Guardar');
+    expect(storeState.savePreferences).toHaveBeenCalledWith({ apodoPreferido: 'don-colmillo' });
+  });
+
+  it.each([
+    ['Quitar avatar', { avatarPreferido: 'silueta-masculina' }],
+    ['Quitar facultad', { facultadPreferida: 'sin-facultad' }],
+  ] as const)('elimina el apodo del borrador al pulsar %s', async (label, changes) => {
+    setStore({ avatar: 'hombre-01', faculty: 'odontologia', taglineId: 'modo-brackets' });
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    await pressLabel(renderer, label);
+    expect(hasText(renderer, 'Toca un avatar para cambiar tu apodo')).toBe(false);
+    expect(hasText(renderer, label === 'Quitar avatar' ? 'ODONTOLOGÍA' : 'ESTUDIANTE')).toBe(true);
+    await pressText(renderer, 'Guardar');
+    expect(storeState.savePreferences).toHaveBeenCalledWith({ ...changes, apodoPreferido: null });
+  });
+
+  it('conserva el apodo fijo histórico al pulsar retratos', async () => {
+    setStore({ avatar: 'hombre-01', faculty: 'medicina-san-fernando' });
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    await pressLabel(renderer, 'Avatar 2');
+    expect(hasText(renderer, 'MODO GUARDIA')).toBe(true);
+    expect(hasText(renderer, 'Toca un avatar para cambiar tu apodo')).toBe(false);
+    await pressText(renderer, 'Guardar');
+    expect(storeState.savePreferences).toHaveBeenCalledWith({ avatarPreferido: 'hombre-02' });
+  });
 
   it('cancelar descarta el borrador y no guarda', async () => {
     const renderer = await render(<CustomDrawer />);

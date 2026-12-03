@@ -1,6 +1,6 @@
 import {
   AVATARS, FACULTIES, FACULTY_GROUPS, HISTORICAL_FACULTIES, DEFAULT_AVATAR_ID,
-  getAvatar, getAvatarCategory, getAvatarsByCategory, getFaculty, getFacultyTagline,
+  getAvatar, getAvatarCategory, getAvatarsByCategory, getFaculty, getFacultyTagline, getFacultyTaglines,
   isAvatarId, isFacultyId, isSelectableFacultyId, isHistoricalFacultyId, normalizeProfile,
   isLegacyAvatarId, NEW_ACCOUNT_LEGACY_AVATAR, readProfilePreferences,
 } from '../src/shared/config/avatars';
@@ -64,6 +64,26 @@ describe('catálogo de avatares y facultades', () => {
 });
 
 describe('taglines por facultad', () => {
+  it('expone 136 entradas con cuatro textos e IDs distintos por categoría y conserva los originales', () => {
+    let count = 0;
+    for (const faculty of FACULTIES) {
+      for (const category of ['masculine', 'feminine'] as const) {
+        const catalog = getFacultyTaglines(faculty.id, category);
+        expect(catalog).toHaveLength(4);
+        expect(catalog[0].text).toBe(faculty.tagline[category]);
+        expect(new Set(catalog.map(item => item.id)).size).toBe(4);
+        expect(new Set(catalog.map(item => item.text.toUpperCase())).size).toBe(4);
+        catalog.forEach(item => expect(item.id).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/));
+        count += catalog.length;
+      }
+    }
+    expect(count).toBe(136);
+    expect(getFacultyTaglines('odontologia', 'feminine').map(item => item.id)).toEqual([
+      'caza-muelas', 'reina-del-taladro', 'modo-brackets', 'dona-colmillo',
+    ]);
+    HISTORICAL_FACULTIES.forEach(({ id }) => expect(getFacultyTaglines(id, 'masculine')).toEqual([]));
+  });
+
   it('cada facultad define un tagline por categoría de avatar', () => {
     FACULTIES.forEach(faculty => {
       expect(faculty.tagline.masculine.trim().length).toBeGreaterThan(0);
@@ -96,13 +116,14 @@ describe('normalizeProfile', () => {
   it.each(['ingeniero', 'economista', 'salud', 'humanidades'])('acepta %s solo como ID legado', legacy => {
     expect(isLegacyAvatarId(legacy)).toBe(true);
     expect(readProfilePreferences({ avatar: legacy, facultad: 'odontologia' })).toEqual({});
-    expect(normalizeProfile(legacy, undefined)).toEqual({ avatar: null, faculty: null });
+    expect(normalizeProfile(legacy, undefined)).toEqual({ avatar: null, faculty: null, taglineId: null });
   });
 
   it('conserva avatar y facultad vigentes', () => {
     expect(normalizeProfile('mujer-05', 'odontologia')).toEqual({
       avatar: 'mujer-05',
       faculty: 'odontologia',
+      taglineId: null,
     });
   });
 
@@ -110,6 +131,7 @@ describe('normalizeProfile', () => {
     expect(normalizeProfile('mujer-05', 'farmacia-bioquimica')).toEqual({
       avatar: 'mujer-05',
       faculty: 'farmacia-bioquimica',
+      taglineId: null,
     });
     expect(readProfilePreferences({ facultadPreferida: 'farmacia-bioquimica' })).toEqual({
       facultadPreferida: 'farmacia-bioquimica',
@@ -117,7 +139,7 @@ describe('normalizeProfile', () => {
   });
 
   it.each(['avatar-08', 'silueta', 'inexistente', undefined, null])('no asigna un retrato si recibe %s', avatar => {
-    expect(normalizeProfile(avatar, 'odontologia')).toEqual({ avatar: null, faculty: 'odontologia' });
+    expect(normalizeProfile(avatar, 'odontologia')).toEqual({ avatar: null, faculty: 'odontologia', taglineId: null });
   });
 
   it('valida la compatibilidad de alta sin confundir los catálogos', () => {
@@ -133,6 +155,11 @@ describe('normalizeProfile', () => {
       avatarPreferido: 'silueta', facultadPreferida: 'sin-facultad', personalizacionResuelta: true,
     });
     expect(readProfilePreferences({ avatarPreferido: 'ingeniero', facultadPreferida: null, personalizacionResuelta: 'true' })).toEqual({});
-    expect(normalizeProfile('mujer-04', 'inexistente')).toEqual({ avatar: 'mujer-04', faculty: null });
+    expect(normalizeProfile('mujer-04', 'inexistente')).toEqual({ avatar: 'mujer-04', faculty: null, taglineId: null });
+  });
+
+  it.each(['rey-del-taladro', 'modo-terapia', 'desconocido', 2, null])('descarta %s si no pertenece al contexto del retrato', apodoPreferido => {
+    expect(readProfilePreferences({ avatarPreferido: 'mujer-01', facultadPreferida: 'odontologia', apodoPreferido }))
+      .not.toHaveProperty('apodoPreferido');
   });
 });

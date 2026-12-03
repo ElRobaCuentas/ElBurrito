@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { firebaseAuth, firebaseDatabase } from '../shared/config/firebase';
-import { getAvatarCategory, getFacultyTagline, isAvatarId, normalizeProfile } from '../shared/config/avatars';
+import { getFacultyTagline, getPortraitCategory, normalizeProfile, readProfilePreferences } from '../shared/config/avatars';
 import type { ProfileAvatar, FacultyId, ProfilePreferences } from '../shared/config/avatars';
 import { readStudentProfile, updateStudentPreferences } from '../features/auth/services/studentProfile';
 import type { StudentProfile, StudentPreferencePatch } from '../features/auth/services/studentProfile';
@@ -21,6 +21,7 @@ interface UserState {
   email: string | null;
   avatar: ProfileAvatar | null;
   faculty: FacultyId | null;
+  taglineId: string | null;
   nickname: string | null;
   preferences: ProfilePreferences;
   isLoggedIn: boolean;
@@ -43,16 +44,19 @@ export const selectNeedsPersonalization = (state: UserState): boolean =>
   state.isLoggedIn && !selectPersonalizationResolved(state);
 
 const emptyProfile = {
-  uuid: null, username: null, email: null, avatar: null, faculty: null, nickname: null,
+  uuid: null, username: null, email: null, avatar: null, faculty: null, taglineId: null, nickname: null,
   preferences: {}, isLoggedIn: false, hasPendingOmission: false, isSavingPreferences: false,
 } as const;
 
 const viewProfile = (profile: StudentProfile) => {
-  const { avatar, faculty } = normalizeProfile(profile.preferences.avatarPreferido, profile.preferences.facultadPreferida);
-  const portraitCategory = isAvatarId(avatar) ? getAvatarCategory(avatar) : undefined;
+  const { avatar, faculty, taglineId } = normalizeProfile(
+    profile.preferences.avatarPreferido, profile.preferences.facultadPreferida, profile.preferences.apodoPreferido,
+  );
+  const portraitCategory = getPortraitCategory(avatar);
   return {
     uuid: profile.uid, username: profile.name, email: profile.email, preferences: profile.preferences,
-    avatar, faculty, nickname: faculty && portraitCategory ? getFacultyTagline(faculty, portraitCategory) : null,
+    avatar, faculty, taglineId,
+    nickname: faculty && portraitCategory ? getFacultyTagline(faculty, portraitCategory, taglineId) : null,
     isLoggedIn: true,
   };
 };
@@ -337,6 +341,15 @@ export const useUserStore = create<UserState>()((set, get) => {
       if (changes.facultadPreferida !== undefined && changes.facultadPreferida !== preferences.facultadPreferida) {
         patch.facultadPreferida = changes.facultadPreferida;
       }
+      const contextChanged = patch.facultadPreferida !== undefined || (
+        patch.avatarPreferido !== undefined &&
+        getPortraitCategory(patch.avatarPreferido) !== getPortraitCategory(preferences.avatarPreferido)
+      );
+      if (changes.apodoPreferido !== undefined && (contextChanged || changes.apodoPreferido !== preferences.apodoPreferido)) {
+        patch.apodoPreferido = changes.apodoPreferido;
+      } else if (contextChanged) {
+        patch.apodoPreferido = null;
+      }
       if (changes.personalizacionResuelta === true && preferences.personalizacionResuelta !== true) {
         patch.personalizacionResuelta = true;
       }
@@ -363,7 +376,7 @@ export const useUserStore = create<UserState>()((set, get) => {
         profileStatus: get().profileStatus,
       });
       try {
-        await updateStudentPreferences(uuid, patch);
+        await updateStudentPreferences(uuid, patch, preferences);
         const sessionStillCurrent = isCurrent(uuid, captured);
         profileDebug('store:update:success', {
           origin,
@@ -372,7 +385,7 @@ export const useUserStore = create<UserState>()((set, get) => {
           sessionStillCurrent,
         });
         if (!sessionStillCurrent) throw new Error('La sesión de estudiante cambió.');
-        applyConfirmed({ uid: uuid, name: username, email, preferences: { ...preferences, ...patch } });
+        applyConfirmed({ uid: uuid, name: username, email, preferences: readProfilePreferences({ ...preferences, ...patch }) });
       } catch (error) {
         profileDebug('store:update:error', {
           origin,

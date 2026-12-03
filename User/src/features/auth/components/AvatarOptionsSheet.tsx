@@ -22,6 +22,7 @@ interface AvatarOptionsSheetProps {
   visible: boolean;
   avatar: ProfileAvatar | null;
   faculty: FacultyId | null;
+  taglineId: string | null;
   name?: string | null;
   dark?: boolean;
   saving: boolean;
@@ -33,6 +34,7 @@ export const AvatarOptionsSheet = ({
   visible,
   avatar,
   faculty,
+  taglineId,
   name,
   dark = false,
   saving,
@@ -41,7 +43,7 @@ export const AvatarOptionsSheet = ({
 }: AvatarOptionsSheetProps) => {
   const [draftAvatar, setDraftAvatar] = useState<ProfileAvatar | null>(avatar);
   const [draftFaculty, setDraftFaculty] = useState<FacultyId | null>(faculty);
-  const [avatarTouched, setAvatarTouched] = useState(false);
+  const [draftTaglineId, setDraftTaglineId] = useState(taglineId);
   const [facultyTouched, setFacultyTouched] = useState(false);
   const submitInFlight = useRef(false);
 
@@ -51,8 +53,9 @@ export const AvatarOptionsSheet = ({
     if (saving || submitInFlight.current) return;
     submitInFlight.current = true;
     const changes: StudentPreferencePatch = {};
-    if (avatarTouched && draftAvatar) changes.avatarPreferido = draftAvatar;
+    if (draftAvatar && draftAvatar !== avatar) changes.avatarPreferido = draftAvatar;
     if (facultyTouched) changes.facultadPreferida = draftFaculty ?? NO_FACULTY;
+    if (draftTaglineId !== taglineId) changes.apodoPreferido = draftTaglineId;
     try {
       await onSave(changes);
     } catch {
@@ -87,12 +90,11 @@ export const AvatarOptionsSheet = ({
             <ProfileEditor
               avatar={draftAvatar}
               faculty={draftFaculty}
+              taglineId={draftTaglineId}
+              onTaglineChange={setDraftTaglineId}
               name={name}
               dark={dark}
-              onAvatarChange={next => {
-                setDraftAvatar(next);
-                setAvatarTouched(true);
-              }}
+              onAvatarChange={setDraftAvatar}
               onFacultyChange={next => {
                 setDraftFaculty(next);
                 setFacultyTouched(true);

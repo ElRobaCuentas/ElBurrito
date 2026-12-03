@@ -20,6 +20,7 @@ export const ProfilePersonalizationScreen = () => {
   const username = useUserStore(state => state.username);
   const avatar = useUserStore(state => state.avatar);
   const faculty = useUserStore(state => state.faculty);
+  const taglineId = useUserStore(state => state.taglineId) ?? null;
   const savePreferences = useUserStore(state => state.savePreferences);
   const omitPersonalization = useUserStore(state => state.omitPersonalization);
   const isSavingPreferences = useUserStore(state => state.isSavingPreferences);
@@ -29,6 +30,8 @@ export const ProfilePersonalizationScreen = () => {
   const [draftFaculty, setDraftFaculty] = useState<FacultyId | null>(faculty);
   const [avatarTouched, setAvatarTouched] = useState(false);
   const [facultyTouched, setFacultyTouched] = useState(false);
+  const [taglineEdit, setTaglineEdit] = useState<{ id: string | null } | null>(null);
+  const draftTaglineId = taglineEdit ? taglineEdit.id : taglineId;
   const operationInFlight = useRef(false);
 
   useEffect(() => {
@@ -43,8 +46,9 @@ export const ProfilePersonalizationScreen = () => {
     if (operationInFlight.current || isSavingPreferences) return;
     operationInFlight.current = true;
     const changes: StudentPreferencePatch = { personalizacionResuelta: true };
-    if (avatarTouched && draftAvatar) changes.avatarPreferido = draftAvatar;
+    if (avatarTouched && draftAvatar && draftAvatar !== avatar) changes.avatarPreferido = draftAvatar;
     if (facultyTouched) changes.facultadPreferida = draftFaculty ?? NO_FACULTY;
+    if (taglineEdit && draftTaglineId !== taglineId) changes.apodoPreferido = draftTaglineId;
     try {
       await savePreferences(changes);
     } catch {
@@ -95,6 +99,8 @@ export const ProfilePersonalizationScreen = () => {
         <ProfileEditor
           avatar={draftAvatar}
           faculty={draftFaculty}
+          taglineId={draftTaglineId}
+          onTaglineChange={id => setTaglineEdit({ id })}
           name={username}
           dark={isDarkMode}
           onAvatarChange={next => {

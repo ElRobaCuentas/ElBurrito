@@ -32,7 +32,7 @@ const DRAWER_WIDTH = width * 0.72;
 export const CustomDrawer = () => {
   const navigation = useNavigation<any>();
   const { isOpen, closeDrawer } = useDrawerStore() as any;
-  const { username, avatar, faculty, email, logout, savePreferences, isSavingPreferences } = useUserStore();
+  const { username, avatar, faculty, taglineId, email, logout, savePreferences, isSavingPreferences } = useUserStore();
   const { isDarkMode, toggleTheme } = useThemeStore() as any; 
 
   const [avatarSheet,   setAvatarSheet]   = useState(false);
@@ -85,7 +85,7 @@ export const CustomDrawer = () => {
     headerGradient: isDarkMode ? ['#0F172A','#1E293B'] : [COLORS.primary,'#00AEEF'], 
   };
 
-  const presentation = getProfilePresentation(avatar, faculty);
+  const presentation = getProfilePresentation(avatar, faculty, taglineId);
 
   const handleSendFeedback = async () => {
     if (rating === 0) {
@@ -303,6 +303,7 @@ export const CustomDrawer = () => {
         visible={avatarSheet}
         avatar={avatar}
         faculty={faculty}
+        taglineId={taglineId ?? null}
         name={username}
         dark={isDarkMode}
         saving={isSavingPreferences}

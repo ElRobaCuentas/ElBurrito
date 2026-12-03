@@ -6,6 +6,7 @@ import {
   NEW_ACCOUNT_LEGACY_AVATAR,
   ProfilePreferences,
   isAvatarPreference,
+  isProfileTagline,
   isSelectableFacultyPreference,
   isLegacyAvatarId,
   readProfilePreferences,
@@ -115,10 +116,15 @@ export const recordStudentAccess = async (uid: string): Promise<void> => {
 };
 
 export type StudentPreferencePatch = Pick<ProfilePreferences, 'avatarPreferido' | 'facultadPreferida'> & {
+  apodoPreferido?: string | null;
   personalizacionResuelta?: true;
 };
 
-export const updateStudentPreferences = async (uid: string, changes: StudentPreferencePatch): Promise<void> => {
+export const updateStudentPreferences = async (
+  uid: string,
+  changes: StudentPreferencePatch,
+  confirmed: ProfilePreferences,
+): Promise<void> => {
   try {
     requireStudentSession(uid);
   } catch (error) {
@@ -148,6 +154,19 @@ export const updateStudentPreferences = async (uid: string, changes: StudentPref
     patch.facultadPreferida = facultadPreferida;
   }
   if (personalizacionResuelta === true) patch.personalizacionResuelta = true;
+  if (changes.apodoPreferido !== undefined) {
+    const id = changes.apodoPreferido;
+    if (id !== null && !isProfileTagline(
+      id,
+      patch.avatarPreferido ?? confirmed.avatarPreferido,
+      patch.facultadPreferida ?? confirmed.facultadPreferida,
+    )) {
+      profileDebug('update:invalid', { reason: 'tagline', inputFields });
+      throw new Error('Apodo no válido.');
+    }
+    // RTDB interpreta null dentro de update como eliminación del campo.
+    patch.apodoPreferido = id;
+  }
 
   const fields = Object.keys(patch);
   if (!fields.length) {
