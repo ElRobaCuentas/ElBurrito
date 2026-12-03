@@ -15,7 +15,7 @@ export const R01_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-r01-piloto.r
 export const R03_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-r01-r03-piloto.rules.json');
 const REGRESSION_TEST_FILES = [
   'tests/rules.test.js', 'tests/i03-choferes.test.js', 'tests/i03-asignaciones.test.js',
-  'tests/i04-comentarios.test.js', 'tests/t03-piloto.test.js', 'tests/r03-piloto.test.js', 'tests/piloto-remote-stop.test.js',
+    'tests/i04-comentarios.test.js', 'tests/t03-piloto.test.js', 'tests/r03-piloto.test.js', 'tests/piloto-remote-stop.test.js',
 ].join(' ');
 const INTEGRATION_TEST_FILES = 'tests/auth-rtdb.integration.test.js';
 const TEST_FILES = {
