@@ -362,3 +362,17 @@ Estado confirmado por el responsable del proyecto; esta consolidación no consul
 | Firebase | R11 publicada; asignaciones y cuentas individuales legadas y vehículos de prueba retirados. `EAP-439` es el vehículo operativo; `AHK-459` solo figura como antecedente de pruebas. |
 
 Las versiones declaradas se leen en `User/android/app/build.gradle` y `Driver/android/app/build.gradle`. Los cambios de implementación están registrados en `feat/piloto-operational-simplification`; **la integración en `main` sigue pendiente**. El historial de la rama identifica cambios de código, no el SHA exacto de una compilación ni los IDs, fechas o releases de publicación de esta entrega. Para el registro formal se aplica el procedimiento de §§3–8 con evidencia verificable.
+
+## 13. Estado de El Burrito: personalización de perfil y apariencia
+
+| Estado | El Burrito (User) |
+|--------|-------------------|
+| Distribuida | **1.2.1 (4)**, según el responsable del proyecto. Coincide con la versión que declara `User/android/app/build.gradle`. |
+| Integrado en `main` | Personalización de perfil (PR #6, `a43fab1`) y de apariencia del Burrito (PR #7, `e6c7dbb`). La integración no acredita publicación. Véase [ADR-034](../adr/adr-034.md). |
+| Próxima versión | **1.3.0 (5)** prevista; aún no se incrementó la versión en el repositorio ni se publicó. |
+
+La última validación automatizada reportada, anterior al ajuste final de
+etiqueta, fue de 17 suites y 256 pruebas aprobadas, TypeScript sin errores y
+12 errores y 46 advertencias de lint preexistentes. El responsable reportó
+pruebas funcionales manuales satisfactorias. La validación real de
+actualización y coexistencia con `1.2.1 (4)` sigue pendiente.

@@ -67,6 +67,7 @@ funcionalidad planificada en implementada.
 | ADR-030 | Tolerancia a timestamps futuros | Vigente; integrada en `main`, validación física pendiente |
 | ADR-031 | Asignaciones sin horarios en CENTRAL | Histórica; sustituida por la programación mensual |
 | ADR-032 | Cuenta técnica de PILOTO, PIN local y directorio diario | Cuenta y PIN vigentes; vínculo por placa y directorio diario sustituidos. Ver [evolución R11](adr-032.md). |
+| ADR-034 | Preferencias de cuenta y preferencias del dispositivo | Vigente; validación de actualización y coexistencia con `1.2.1` pendiente. |
 
 ## 4. Decisiones
 
@@ -201,6 +202,10 @@ funcionalidad planificada en implementada.
 ### ADR-032: Cuenta técnica de PILOTO, PIN local y directorio diario mínimo
 
 [Consultar sección](adr-032.md#adr-032-cuenta-técnica-de-piloto-pin-local-y-directorio-diario-mínimo).
+
+### ADR-034: Preferencias de cuenta y preferencias del dispositivo
+
+[Consultar decisión](adr-034.md).
 
 ## Referencias
 
