@@ -1,0 +1,123 @@
+{
+  "rules": {
+    "usuarios": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "comentarios": {
+      ".read": false,
+      ".write": false,
+      "$comentarioId": {
+        ".write": "auth != null && !data.exists() && newData.exists() && newData.child('uid').isString() && newData.child('uid').val() === auth.uid",
+        ".validate": "newData.hasChildren(['uid', 'rating']) && newData.child('uid').isString() && newData.child('uid').val() === auth.uid && newData.child('rating').isNumber() && (newData.child('rating').val() === 1 || newData.child('rating').val() === 2 || newData.child('rating').val() === 3 || newData.child('rating').val() === 4 || newData.child('rating').val() === 5) && (!newData.child('username').exists() || newData.child('username').isString()) && (!newData.child('avatar').exists() || newData.child('avatar').isString()) && (!newData.child('mensaje').exists() || newData.child('mensaje').isString()) && (!newData.child('email').exists() || newData.child('email').isString()) && (!newData.child('timestamp').exists() || (newData.child('timestamp').isNumber() && newData.child('timestamp').val() > 0))"
+      }
+    },
+    "administradores": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists()"
+    },
+    "ubicacion_buses": {
+      ".read": true,
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      "$busId": {
+        ".write": "auth != null && root.child('pilotos').child(auth.uid).val() === true && root.child('buses').child($busId).exists()"
+      }
+    },
+    "choferes": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists()"
+    },
+    "buses": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      "$busId": {
+        ".write": "auth != null && root.child('administradores').child(auth.uid).exists() && (newData.exists() || root.child('busOperativo').val() !== $busId)"
+      }
+    },
+    "pilotos": {
+      ".read": false,
+      ".write": false
+    },
+    "busOperativo": {
+      ".read": "auth != null && (root.child('administradores').child(auth.uid).exists() || root.child('pilotos').child(auth.uid).val() === true)",
+      ".write": "auth != null && root.child('administradores').child(auth.uid).exists() && newData.isString()",
+      ".validate": "newData.val().matches(/^[^ .#$\\[\\]\\/]+$/) && root.child('buses').child(newData.val()).exists() && newData.parent().child('buses').child(newData.val()).exists()"
+    },
+    "programacionMensual": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      "$mes": {
+        ".write": "auth != null && root.child('administradores').child(auth.uid).exists() && $mes.matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/)",
+        ".validate": "newData.hasChildren(['busPrevistoId'])",
+        "busPrevistoId": {
+          ".validate": "newData.isString() && newData.val().matches(/^[^ .#$\\[\\]\\/]+$/)"
+        },
+        "conductores": {
+          ".validate": "newData.hasChildren()",
+          "$choferId": {
+            ".validate": "newData.val() === true"
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "directorioMensualPiloto": {
+      ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+      "$mes": {
+        ".read": "auth != null && $mes.matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/) && root.child('pilotos').child(auth.uid).val() === true",
+        ".write": "auth != null && root.child('administradores').child(auth.uid).exists() && $mes.matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/)",
+        ".validate": "newData.hasChildren() && newData.getPriority() === null",
+        "$idOpaco": {
+          ".validate": "newData.hasChildren(['nombreVisible']) && newData.getPriority() === null",
+          "nombreVisible": {
+            ".validate": "newData.isString() && newData.val().matches(/[^ ]/) && newData.getPriority() === null"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "pilotoStop": {
+      "$busId": {
+        ".read": "auth != null && root.child('administradores').child(auth.uid).exists()",
+        "target": {
+          ".read": "auth != null && root.child('pilotos').child(auth.uid).val() === true && (!data.exists() || data.child('pilotUid').val() === auth.uid)",
+          ".write": "auth != null && root.child('pilotos').child(auth.uid).val() === true && newData.exists() && newData.child('pilotUid').val() === auth.uid && (!data.exists() || data.child('pilotUid').val() === auth.uid) && ((newData.child('available').val() === true && root.child('buses').child($busId).exists() && (!data.exists() || data.child('runId').val() !== newData.child('runId').val())) || (newData.child('available').val() === false && data.child('available').val() === true && data.child('runId').val() === newData.child('runId').val()))",
+          ".validate": "newData.hasChildren(['runId', 'pilotUid', 'available']) && newData.getPriority() === null",
+          "runId": { ".validate": "newData.isString() && newData.val().matches(/^[-A-Za-z0-9_]{20}$/) && newData.getPriority() === null" },
+          "pilotUid": { ".validate": "newData.isString() && newData.val() === auth.uid && newData.getPriority() === null" },
+          "available": { ".validate": "newData.isBoolean() && newData.getPriority() === null" },
+          "$other": { ".validate": false }
+        },
+        "request": {
+          ".read": "auth != null && root.child('pilotos').child(auth.uid).val() === true && data.child('pilotUid').val() === auth.uid && data.parent().child('target/pilotUid').val() === auth.uid && data.parent().child('target/available').val() === true && data.parent().child('target/runId').val() === data.child('runId').val() && data.child('expiresAt').val() > now + 5000 && root.child('administradores').child(data.child('issuedBy').val()).exists()",
+          ".write": "auth != null && root.child('administradores').child(auth.uid).exists() && newData.exists() && newData.child('issuedBy').val() === auth.uid && root.child('buses').child($busId).exists() && root.child('ubicacion_buses').child($busId).child('isActive').val() === true && data.parent().child('target/available').val() === true && newData.child('runId').val() === data.parent().child('target/runId').val() && newData.child('pilotUid').val() === data.parent().child('target/pilotUid').val() && root.child('pilotos').child(newData.child('pilotUid').val()).val() === true && newData.child('commandId').val() !== data.parent().child('ack/commandId').val() && (!data.exists() || (data.child('commandId').val() !== newData.child('commandId').val() && (data.child('runId').val() !== newData.child('runId').val() || data.child('expiresAt').val() <= now)))",
+          ".validate": "newData.hasChildren(['commandId', 'runId', 'pilotUid', 'action', 'issuedBy', 'issuedAt', 'expiresAt']) && newData.getPriority() === null",
+          "commandId": {
+            ".read": "auth != null && root.child('pilotos').child(auth.uid).val() === true && data.parent().parent().child('target/pilotUid').val() === auth.uid && data.parent().parent().child('target/available').val() === true",
+            ".validate": "newData.isString() && newData.val().matches(/^[-A-Za-z0-9_]{20}$/) && newData.getPriority() === null"
+          },
+          "runId": { ".validate": "newData.isString() && newData.val().matches(/^[-A-Za-z0-9_]{20}$/) && newData.getPriority() === null" },
+          "pilotUid": { ".validate": "newData.isString() && newData.getPriority() === null" },
+          "action": { ".validate": "newData.val() === 'STOP' && newData.getPriority() === null" },
+          "issuedBy": { ".validate": "newData.isString() && newData.val() === auth.uid && newData.getPriority() === null" },
+          "issuedAt": { ".validate": "newData.isNumber() && newData.val() >= now - 5000 && newData.val() <= now && newData.getPriority() === null" },
+          "expiresAt": { ".validate": "newData.isNumber() && newData.val() > now + 5000 && newData.val() <= now + 120000 && newData.getPriority() === null" },
+          "$other": { ".validate": false }
+        },
+        "ack": {
+          ".write": "auth != null && root.child('pilotos').child(auth.uid).val() === true && newData.exists() && data.parent().child('request/pilotUid').val() === auth.uid && newData.child('commandId').val() === data.parent().child('request/commandId').val() && newData.child('runId').val() === data.parent().child('request/runId').val() && (!data.exists() || newData.child('commandId').val() !== data.child('commandId').val())",
+          ".validate": "newData.hasChildren(['commandId', 'runId', 'status', 'recordedAt']) && newData.getPriority() === null",
+          "commandId": { ".validate": "newData.isString() && newData.val().matches(/^[-A-Za-z0-9_]{20}$/) && newData.getPriority() === null" },
+          "runId": { ".validate": "newData.isString() && newData.val().matches(/^[-A-Za-z0-9_]{20}$/) && newData.getPriority() === null" },
+          "status": { ".validate": "(newData.val() === 'confirmed' || newData.val() === 'stop_failed' || newData.val() === 'publication_failed') && newData.getPriority() === null" },
+          "recordedAt": { ".validate": "newData.isNumber() && newData.val() >= now - 5000 && newData.val() <= now && newData.getPriority() === null" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}
