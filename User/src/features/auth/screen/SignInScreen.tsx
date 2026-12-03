@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -14,18 +14,14 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
-import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import auth from '@react-native-firebase/auth';
-import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
-import database from '@react-native-firebase/database';
-import analytics from '@react-native-firebase/analytics';
-import crashlytics from '@react-native-firebase/crashlytics';
+import { statusCodes } from '@react-native-google-signin/google-signin';
 
 import { RootStackParams }                from '../../../app/navigations/StackNavigator';
-import { firebaseDatabase, firebaseAuth } from '../../../shared/config/firebase';
-import { useUserStore, AvatarId }         from '../../../store/userStore';
+import { firebaseAuth }                   from '../../../shared/config/firebase';
+import { enterStudentSession, resolveStudentSignIn, signInStudentWithGoogle } from '../services/studentSession';
 import { COLORS }                         from '../../../shared/theme/colors';
 import { TYPOGRAPHY }                     from '../../../shared/theme/typography';
 
@@ -35,7 +31,7 @@ type NavProp = StackNavigationProp<RootStackParams, 'SignInScreen'>;
 export const SignInScreen = () => {
   const navigation = useNavigation<NavProp>();
   const insets     = useSafeAreaInsets();
-  const { login }  = useUserStore();
+  const authInFlight = useRef(false);
 
   const [email,      setEmail]      = useState('');
   const [password,   setPassword]   = useState('');
@@ -45,31 +41,25 @@ export const SignInScreen = () => {
 
   // ─── LOGIN EMAIL / PASSWORD ───────────────────────────────────────────────
   const handleEmailLogin = async () => {
+    if (authInFlight.current) return;
     if (!email.trim() || !password.trim()) {
       Alert.alert('Campos vacíos', 'Por favor completa email y contraseña.');
       return;
     }
+    authInFlight.current = true;
     setLoading(true);
     try {
-      const result   = await firebaseAuth.signInWithEmailAndPassword(email.trim(), password);
-      const uid      = result.user.uid;
-      const snapshot = await firebaseDatabase.ref(`/usuarios/${uid}`).once('value');
-      const data     = snapshot.val();
-
-      if (!data) {
-        Alert.alert('Error', 'No se encontraron datos de usuario. Regístrate primero.');
-        await firebaseAuth.signOut();
-        return;
+      const { user } = await firebaseAuth.signInWithEmailAndPassword(email.trim(), password);
+      const result = await resolveStudentSignIn(user.uid);
+      if (result.status === 'existing') {
+        enterStudentSession(result.profile, 'email');
+      } else {
+        navigation.navigate('AvatarPickerScreen', {
+          uid: result.uid,
+          displayName: result.displayName,
+          method: 'email',
+        });
       }
-
-      await firebaseDatabase.ref(`/usuarios/${uid}`).update({
-        ultimaConexion: database.ServerValue.TIMESTAMP,
-      });
-
-      // FIX C: Analytics no bloquea el login
-      try { await analytics().logEvent('sesion_email'); } catch {}
-
-      login(uid, data.nombre, data.avatar as AvatarId, data.email, data.rol);
 
     } catch (error: any) {
       // FIX red: sin internet da mensaje claro
@@ -79,45 +69,25 @@ export const SignInScreen = () => {
         Alert.alert('Error al ingresar', mapFirebaseError(error.code));
       }
     } finally {
+      authInFlight.current = false;
       setLoading(false);
     }
   };
 
   // ─── LOGIN GOOGLE ─────────────────────────────────────────────────────────
   const handleGoogleLogin = async () => {
-    if (googleLoad) return; // FIX D: evita doble tap
+    if (authInFlight.current) return; // FIX D: evita doble tap
+    authInFlight.current = true;
     setGoogleLoad(true);
     try {
-      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-
-      // FIX A+B: limpia caché → siempre muestra selector de cuentas
-      await GoogleSignin.signOut();
-
-      const userInfo = await GoogleSignin.signIn();
-      const idToken  = userInfo.data?.idToken;
-      if (!idToken) throw new Error('No se obtuvo el token de Google.');
-
-      const googleCredential = auth.GoogleAuthProvider.credential(idToken);
-      const result           = await firebaseAuth.signInWithCredential(googleCredential);
-      const uid              = result.user.uid;
-
-      const snapshot = await firebaseDatabase.ref(`/usuarios/${uid}`).once('value');
-      const data     = snapshot.val();
-
-      if (data?.avatar) {
-        await firebaseDatabase.ref(`/usuarios/${uid}`).update({
-          ultimaConexion: database.ServerValue.TIMESTAMP,
-        });
-
-        // FIX C: Analytics no bloquea el login
-        try { await analytics().logEvent('sesion_google'); } catch {}
-
-        login(uid, data.nombre, data.avatar as AvatarId, data.email ?? result.user.email ?? '', data.rol);
-      } else {
+      const result = await signInStudentWithGoogle();
+      if (result.status === 'existing') {
+        enterStudentSession(result.profile, 'google');
+      } else if (result.status === 'confirm-name') {
         navigation.navigate('AvatarPickerScreen', {
-          uid,
-          displayName: result.user.displayName ?? 'Sanmarquino',
-          email:       result.user.email ?? '',
+          uid: result.uid,
+          displayName: result.displayName || 'Sanmarquino',
+          method: 'google',
         });
       }
 
@@ -135,6 +105,7 @@ export const SignInScreen = () => {
         Alert.alert('Error con Google', 'No se pudo iniciar sesión. Inténtalo de nuevo.');
       }
     } finally {
+      authInFlight.current = false;
       setGoogleLoad(false);
     }
   };
@@ -201,7 +172,7 @@ export const SignInScreen = () => {
             style={[styles.btnLogin, loading && styles.btnDisabled]}
             activeOpacity={0.85}
             onPress={handleEmailLogin}
-            disabled={loading}
+            disabled={loading || googleLoad}
           >
             {loading
               ? <ActivityIndicator color="#FFF" />
@@ -219,7 +190,7 @@ export const SignInScreen = () => {
             style={[styles.googleBtn, googleLoad && styles.btnDisabled]}
             activeOpacity={0.8}
             onPress={handleGoogleLogin}
-            disabled={googleLoad}
+            disabled={loading || googleLoad}
           >
             <Image
               source={require('../../../assets/google_logo.png')}

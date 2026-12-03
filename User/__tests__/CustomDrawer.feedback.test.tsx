@@ -156,9 +156,11 @@ describe('CustomDrawer feedback I04', () => {
     mockUseUserStore.mockReturnValue({
       username: 'Ana',
       avatar: 'ingeniero',
+      faculty: 'ingenieria-industrial',
       uuid: 'uid-local-distinto',
       email: 'ana@example.com',
       setAvatar: jest.fn(),
+      setFaculty: jest.fn(),
       logout: jest.fn(),
       nickname: 'ana',
     });

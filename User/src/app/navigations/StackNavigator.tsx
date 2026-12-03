@@ -1,7 +1,7 @@
 import React from 'react';
 import { createStackNavigator} from '@react-navigation/stack';
 
-import { useUserStore, UserState } from '../../store/userStore';
+import { selectNeedsPersonalization, useUserStore } from '../../store/userStore';
 
 import { DrawerNavigator }        from './DrawerNavigator';
 import { WelcomeScreen }          from '../../features/auth/screen/WelcomeScreen';
@@ -9,19 +9,23 @@ import { AvatarPickerScreen }     from '../../features/auth/screen/AvatarPickerS
 import { ForgotPasswordScreen }   from '../../features/auth/screen/ForgotPasswordScreen';
 import { SignInScreen }           from '../../features/auth/screen/SignInScreen';
 import { SignUpScreen }           from '../../features/auth/screen/SignUpScreen';
+import { ProfilePersonalizationScreen } from '../../features/auth/screen/ProfilePersonalizationScreen';
+import { StudentSignInMethod }    from '../../features/auth/services/studentSession';
 export type RootStackParams = {
   WelcomeScreen:        undefined;
   SignInScreen:         undefined;
   SignUpScreen:         undefined;
   ForgotPasswordScreen: undefined;
-  AvatarPickerScreen:   { uid: string; displayName: string; email: string };
+  AvatarPickerScreen:   { uid: string; displayName: string; method: StudentSignInMethod };
+  ProfilePersonalizationScreen: undefined;
   MainApp:              undefined;
 };
 
 const Stack = createStackNavigator<RootStackParams>();
 
 export const StackNavigator = () => {
-  const isLoggedIn = useUserStore((state: UserState) => state.isLoggedIn);
+  const isLoggedIn = useUserStore(state => state.isLoggedIn);
+  const needsPersonalization = useUserStore(selectNeedsPersonalization);
 
   return (
     <Stack.Navigator
@@ -32,7 +36,15 @@ export const StackNavigator = () => {
     >
       {isLoggedIn ? (
         <>
-          <Stack.Screen name="MainApp" component={DrawerNavigator} />
+          {needsPersonalization ? (
+            <Stack.Screen
+              name="ProfilePersonalizationScreen"
+              component={ProfilePersonalizationScreen}
+              options={{ animation: 'fade', gestureEnabled: false }}
+            />
+          ) : (
+            <Stack.Screen name="MainApp" component={DrawerNavigator} />
+          )}
         </>
       ) : (
         <>

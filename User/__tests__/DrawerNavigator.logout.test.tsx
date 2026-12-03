@@ -71,6 +71,7 @@ describe('DrawerNavigator logout', () => {
     mockUseUserStore.mockReturnValue({
       username: 'Ana',
       avatar: 'ingeniero',
+      faculty: 'ingenieria-industrial',
       logout: mockLogout,
     });
     mockUseThemeStore.mockReturnValue({

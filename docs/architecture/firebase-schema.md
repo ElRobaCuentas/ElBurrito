@@ -45,7 +45,7 @@ La existencia del nodo autoriza el rol; no se lee `rol` del perfil estudiantil. 
 
 ### `/usuarios/{uid}`
 
-El Burrito lee y escribe el perfil propio: `nombre`, `avatar`, `email`, `rol` y `ultimaConexion`. `SignUpScreen` y `AvatarPickerScreen` completan el perfil; `ultimaConexion` se escribe con `ServerValue.TIMESTAMP` y no es presencia continua. El campo `rol` no otorga privilegios y cambiar el avatar desde el drawer es una preferencia local.
+El Burrito lee y escribe el perfil propio: `nombre`, `avatar`, `facultad`, `email`, `rol` y `ultimaConexion`. `SignUpScreen` y `AvatarPickerScreen` completan el perfil; `avatar` es un id de la galería definida en `User/src/shared/config/avatars.ts`, con 12 presets divididos en `HOMBRE` y `MUJER`, y `facultad` es opcional (id de `FACULTIES`, ausente si no se elige). Los perfiles legacy con `avatar` igual a un id de facultad antiguo (`ingeniero`, `economista`, `salud`, `humanidades`) o a un id del catálogo anterior (`avatar-01` … `avatar-08`) se normalizan en el cliente con `normalizeProfile()` y no se reescriben en RTDB. `ultimaConexion` se escribe con `ServerValue.TIMESTAMP` y no es presencia continua. El campo `rol` no otorga privilegios; cambiar avatar o facultad desde el drawer es una preferencia local.
 
 ## 6. Nodos de Feedback
 

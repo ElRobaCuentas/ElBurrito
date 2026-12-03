@@ -101,9 +101,11 @@ describe('CustomDrawer logout', () => {
     mockUseUserStore.mockReturnValue({
       username: 'Ana',
       avatar: 'ingeniero',
+      faculty: 'ingenieria-industrial',
       uuid: 'uid',
       email: 'ana@example.com',
       setAvatar: jest.fn(),
+      setFaculty: jest.fn(),
       logout: mockLogout,
       nickname: 'ana',
     });

@@ -121,7 +121,9 @@ Lee /usuarios/{uid}
     ↓
 Actualiza /usuarios/{uid}/ultimaConexion = ServerValue.TIMESTAMP
     ↓
-userStore.login(uid, username, avatar, email, 'estudiante')
+userStore.login(uid, username, avatar, email, 'estudiante', facultad)
+    ↓
+normalizeProfile() resuelve avatar de galería y facultad opcional
     ↓
 StackNavigator detecta isLoggedIn=true → DrawerNavigator → MapScreen
 ```
@@ -130,6 +132,13 @@ La API correcta es `signInWithEmailAndPassword`. El login con Google usa
 `@react-native-google-signin/google-signin`, configurado con `webClientId` y
 `offlineAccess:true`; `AvatarPickerScreen` completa el registro cuando
 corresponde.
+
+### 5.5.1 Personalización de avatar en el drawer
+
+`CustomDrawer` reemplaza el carrusel inline por `AvatarOptionsSheet`: elige
+género, avatar de la galería de 12 imágenes y **Elige tu facultad**. Al
+guardar, `setAvatarStyle()` actualiza `avatar`, `facultad` y el nick solo si
+cambia la facultad. El cambio es local y no se escribe en RTDB.
 
 ### 5.6 Flujo administrativo
 
@@ -275,7 +284,8 @@ Firebase es el backend administrado del tracking y del panel. PULSO añade un Wo
 - Configuración: `webClientId` desde `@env`.
 - Inicializado en `App.tsx` con `offlineAccess:true`.
 - Flujo: `SignInScreen` maneja el login Google; `AvatarPickerScreen` completa
-  el registro con nick de facultad.
+  el registro con avatar de galería y facultad opcional. El nick sale del pool
+  de esa facultad o del pool general.
 
 ### react-native-dotenv
 
