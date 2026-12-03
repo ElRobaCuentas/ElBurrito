@@ -22,7 +22,7 @@ import DeviceInfo from 'react-native-device-info';
 import analytics from '@react-native-firebase/analytics';
 import { logoutStudent } from '../../auth/services/studentLogout';
 import { useNavigation } from '@react-navigation/native';
-import { getFaculty } from '../../../shared/config/avatars';
+import { getProfilePresentation } from '../../auth/services/profilePresentation';
 import { AvatarOptionsSheet } from '../../auth/components/AvatarOptionsSheet';
 import { AvatarPreview } from '../../auth/components/AvatarPreview';
 
@@ -32,7 +32,7 @@ const DRAWER_WIDTH = width * 0.72;
 export const CustomDrawer = () => {
   const navigation = useNavigation<any>();
   const { isOpen, closeDrawer } = useDrawerStore() as any;
-  const { username, avatar, faculty, email, logout, nickname, savePreferences, isSavingPreferences } = useUserStore();
+  const { username, avatar, faculty, email, logout, savePreferences, isSavingPreferences } = useUserStore();
   const { isDarkMode, toggleTheme } = useThemeStore() as any; 
 
   const [avatarSheet,   setAvatarSheet]   = useState(false);
@@ -43,6 +43,7 @@ export const CustomDrawer = () => {
   const [appVersion,    setAppVersion]    = useState('');
 
   const logoutInFlight = useRef(false);
+  const avatarSaving   = useRef(false);
   const translateX      = useSharedValue(-DRAWER_WIDTH - 50); 
   const backdropOpacity = useSharedValue(0);
 
@@ -84,8 +85,7 @@ export const CustomDrawer = () => {
     headerGradient: isDarkMode ? ['#0F172A','#1E293B'] : [COLORS.primary,'#00AEEF'], 
   };
 
-  const facultyLabel = faculty ? getFaculty(faculty)?.shortLabel ?? 'ESTUDIANTE' : 'ESTUDIANTE';
-  const facultyFullLabel = faculty ? getFaculty(faculty)?.label ?? '' : '';
+  const presentation = getProfilePresentation(avatar, faculty);
 
   const handleSendFeedback = async () => {
     if (rating === 0) {
@@ -162,7 +162,7 @@ export const CustomDrawer = () => {
 
         <View style={styles.avatarWrapper}>
           <View style={[styles.avatarShadow, { borderColor: theme.bg }]}>
-            <AvatarPreview avatar={avatar} style={styles.avatarPreview} />
+            <AvatarPreview avatar={presentation.avatar} style={styles.avatarPreview} />
           </View>
         </View>
 
@@ -171,12 +171,12 @@ export const CustomDrawer = () => {
           <View style={[styles.facultyBadge, { backgroundColor: COLORS.primary + '20' }]}>
             <Icon name="school-outline" size={14} color={COLORS.primary} />
             <Text style={[styles.facultyText, { color: COLORS.primary }]}>
-              {nickname ? nickname.toUpperCase() : facultyLabel.toUpperCase()}
+              {presentation.badge.toUpperCase()}
             </Text>
           </View>
-          {faculty && (
+          {presentation.subtitle && (
             <Text style={[styles.facultyUnderText, { color: theme.subText }]}>
-              {facultyFullLabel}
+              {presentation.subtitle}
             </Text>
           )}
         </View>
@@ -218,7 +218,7 @@ export const CustomDrawer = () => {
                 <View style={[styles.iconCircle, { backgroundColor: COLORS.primary + '15' }]}>
                   <Icon name="account-edit-outline" size={20} color={COLORS.primary} />
                 </View>
-                <Text style={[styles.menuText, { color: theme.text }]}>Cambiar Avatar</Text>
+                <Text style={[styles.menuText, { color: theme.text }]}>Personalizar perfil</Text>
               </View>
               <Icon name="chevron-right" size={22} color={COLORS.primary} />
             </TouchableOpacity>
@@ -303,26 +303,27 @@ export const CustomDrawer = () => {
         visible={avatarSheet}
         avatar={avatar}
         faculty={faculty}
+        name={username}
         dark={isDarkMode}
         saving={isSavingPreferences}
-        onSave={async ({ avatarPreferido, facultadPreferida }) => {
-          const avatarChange = avatarPreferido !== avatar ? avatarPreferido : undefined;
-          const facultyChange = facultadPreferida !== faculty ? facultadPreferida : undefined;
+        onSave={async changes => {
+          if (avatarSaving.current) return;
+          avatarSaving.current = true;
           try {
-            if (avatarChange || facultyChange) {
-              await savePreferences({ avatarPreferido: avatarChange, facultadPreferida: facultyChange });
-            }
+            if (Object.keys(changes).length) await savePreferences(changes);
             setAvatarSheet(false);
           } catch {
             Alert.alert('No se guardaron los cambios', 'Comprueba tu conexión e inténtalo de nuevo.');
             return;
+          } finally {
+            avatarSaving.current = false;
           }
           try {
-            if (avatarChange) await analytics().logEvent('avatar_cambiado', {
-              avatar_id: avatarChange,
-              facultad: facultyChange ?? faculty ?? 'sin_facultad',
+            if (changes.avatarPreferido) await analytics().logEvent('avatar_cambiado', {
+              avatar_id: changes.avatarPreferido,
+              facultad: changes.facultadPreferida ?? faculty ?? 'sin_facultad',
             });
-            if (facultyChange) await analytics().logEvent('facultad_cambiada', { facultad: facultyChange });
+            if (changes.facultadPreferida) await analytics().logEvent('facultad_cambiada', { facultad: changes.facultadPreferida });
           } catch {}
         }}
         onClose={() => setAvatarSheet(false)}

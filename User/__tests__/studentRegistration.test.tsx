@@ -224,7 +224,7 @@ it.each([undefined, 'invalido', 'silueta', 'salud'])('Google reconoce un perfil 
   expect(useUserStore.getState()).toMatchObject({ isLoggedIn: true, avatar: null, faculty: null });
 });
 
-it('lee una facultad elegida sin asignar género, avatar ni apodo', async () => {
+it('lee una facultad elegida sin asignar retrato ni apodo', async () => {
   mockNode = { nombre: 'Usuario existente', avatar: 'economista', facultadPreferida: 'odontologia' };
   await press(await render(<SignInScreen />), 'Google');
   expect(useUserStore.getState()).toMatchObject({ isLoggedIn: true, avatar: null, faculty: 'odontologia', nickname: null });

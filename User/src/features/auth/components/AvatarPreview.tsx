@@ -1,10 +1,10 @@
 import React from 'react';
 import { Image, ImageSourcePropType, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
-import { AvatarId, SILHOUETTE_IMAGE, getAvatar } from '../../../shared/config/avatars';
+import { ProfileAvatar, SILHOUETTES, getAvatar, isAvatarId } from '../../../shared/config/avatars';
 import { COLORS } from '../../../shared/theme/colors';
 
 interface AvatarPreviewProps {
-  avatar: AvatarId | null;
+  avatar: ProfileAvatar | null;
   style?: StyleProp<ViewStyle>;
   variant?: 'face' | 'portrait';
 }
@@ -18,7 +18,11 @@ const resolveAspect = (source: ImageSourcePropType): number => {
 };
 
 export const AvatarPreview = ({ avatar, style, variant = 'face' }: AvatarPreviewProps) => {
-  const source = avatar ? getAvatar(avatar).image : SILHOUETTE_IMAGE;
+  const source = isAvatarId(avatar)
+    ? getAvatar(avatar).image
+    : avatar === SILHOUETTES.feminine.id
+      ? SILHOUETTES.feminine.image
+      : SILHOUETTES.masculine.image;
   const tall = resolveAspect(source) < 0.85;
   const imageStyle =
     variant === 'portrait' ? styles.imageFill : tall ? styles.imageFace : styles.imageFill;

@@ -76,6 +76,65 @@ it('restaura una sesión con copia confirmada sin red y la refresca al reconecta
   });
 });
 
+it('conserva una facultad histórica excluida sin modificar la preferencia remota', async () => {
+  mockRead.mockResolvedValue(remote({ nombre: 'Cuenta A', facultadPreferida: 'farmacia-bioquimica' }));
+  authChange(a);
+  connectionChange(true);
+  await flush();
+  expect(state()).toMatchObject({ faculty: 'farmacia-bioquimica', profileStatus: 'confirmed' });
+  expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!).facultadPreferida).toBe('farmacia-bioquimica');
+  expect(mockUpdate).not.toHaveBeenCalled();
+
+  await state().savePreferences({ avatarPreferido: 'mujer-02' });
+  await flush();
+  expect(mockUpdate).toHaveBeenCalledWith({ avatarPreferido: 'mujer-02' });
+  expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!)).toMatchObject({
+    avatarPreferido: 'mujer-02',
+    facultadPreferida: 'farmacia-bioquimica',
+  });
+});
+
+it('rechaza guardar una facultad histórica como nueva selección', async () => {
+  authChange(null);
+  authChange(a);
+  connectionChange(true);
+  state().login(identity(a, 'Cuenta A'));
+
+  await expect(
+    state().savePreferences({ facultadPreferida: 'farmacia-bioquimica' }),
+  ).rejects.toThrow('Facultad no válida.');
+  expect(mockUpdate).not.toHaveBeenCalled();
+});
+
+it.each(['silueta-masculina', 'silueta-femenina'] as const)('guarda y recupera %s sin alterar la facultad ni generar apodo', async avatarPreferido => {
+  mockRead.mockResolvedValue(remote({ nombre: 'Cuenta A', avatar: 'ingeniero', facultadPreferida: 'odontologia' }));
+  authChange(a);
+  connectionChange(true);
+  await flush();
+  expect(mockUpdate).not.toHaveBeenCalled();
+
+  await state().savePreferences({ avatarPreferido });
+  await flush();
+  expect(mockUpdate).toHaveBeenCalledWith({ avatarPreferido });
+  const savedCache = (await AsyncStorage.getItem(PROFILE))!;
+  expect(JSON.parse(savedCache)).toMatchObject({ avatarPreferido, facultadPreferida: 'odontologia' });
+
+  stop();
+  state().logout();
+  await flush();
+  await AsyncStorage.setItem(PROFILE, savedCache);
+  stop = state().observeSession();
+  authChange(a);
+  await flush();
+  expect(state()).toMatchObject({ avatar: avatarPreferido, faculty: 'odontologia', nickname: null });
+
+  mockRead.mockResolvedValue(remote({ nombre: 'Cuenta A', avatarPreferido, facultadPreferida: 'odontologia' }));
+  connectionChange(true);
+  await flush();
+  expect(state()).toMatchObject({ avatar: avatarPreferido, nickname: null, profileStatus: 'confirmed' });
+  expect(mockUpdate).toHaveBeenCalledTimes(1);
+});
+
 it('no usa la copia ni la sesión legada de un UID distinto, y restaura del servidor sin copia', async () => {
   await AsyncStorage.setItem(PROFILE, JSON.stringify({ uid: a.uid, name: 'Cuenta A', avatarPreferido: 'mujer-02' }));
   await AsyncStorage.setItem(LEGACY, JSON.stringify({ state: { uuid: a.uid, username: 'Cuenta A', isLoggedIn: true } }));

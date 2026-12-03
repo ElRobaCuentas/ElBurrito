@@ -1,11 +1,12 @@
 import database from '@react-native-firebase/database';
 
 import { firebaseAuth, firebaseDatabase } from '../../../shared/config/firebase';
+import { describeError, profileDebug } from './profileDebug';
 import {
   NEW_ACCOUNT_LEGACY_AVATAR,
   ProfilePreferences,
   isAvatarPreference,
-  isFacultyPreference,
+  isSelectableFacultyPreference,
   isLegacyAvatarId,
   readProfilePreferences,
 } from '../../../shared/config/avatars';
@@ -69,7 +70,9 @@ export const readStudentProfile = async (uid: string, signal?: AbortSignal): Pro
       }),
     ]);
     const user = requireStudentSession(uid);
-    return parseProfile(uid, snapshot.val(), user.email);
+    const parsed = parseProfile(uid, snapshot.val(), user.email);
+    profileDebug('profile:read:result', { status: parsed.status });
+    return parsed;
   } finally {
     clearTimeout(timer);
     if (abort) signal?.removeEventListener('abort', abort);
@@ -116,20 +119,68 @@ export type StudentPreferencePatch = Pick<ProfilePreferences, 'avatarPreferido' 
 };
 
 export const updateStudentPreferences = async (uid: string, changes: StudentPreferencePatch): Promise<void> => {
-  requireStudentSession(uid);
+  try {
+    requireStudentSession(uid);
+  } catch (error) {
+    profileDebug('update:blocked', {
+      reason: 'session-changed',
+      ...describeError(error),
+    });
+    throw error;
+  }
+  const startedAt = Date.now();
+  const inputFields = Object.keys(changes);
   const patch: StudentPreferencePatch = {};
   const { avatarPreferido, facultadPreferida, personalizacionResuelta } = changes;
 
   if (avatarPreferido !== undefined) {
-    if (!isAvatarPreference(avatarPreferido)) throw new Error('Avatar no válido.');
+    if (!isAvatarPreference(avatarPreferido)) {
+      profileDebug('update:invalid', { reason: 'avatar', inputFields });
+      throw new Error('Avatar no válido.');
+    }
     patch.avatarPreferido = avatarPreferido;
   }
   if (facultadPreferida !== undefined) {
-    if (!isFacultyPreference(facultadPreferida)) throw new Error('Facultad no válida.');
+    if (!isSelectableFacultyPreference(facultadPreferida)) {
+      profileDebug('update:invalid', { reason: 'faculty', inputFields });
+      throw new Error('Facultad no válida.');
+    }
     patch.facultadPreferida = facultadPreferida;
   }
   if (personalizacionResuelta === true) patch.personalizacionResuelta = true;
 
-  if (Object.keys(patch).length) await profileRef(uid).update(patch);
-  requireStudentSession(uid);
+  const fields = Object.keys(patch);
+  if (!fields.length) {
+    profileDebug('update:skip', { reason: 'empty-patch', inputFields });
+  } else {
+    try {
+      profileDebug('update:firebase:start', { path: '/usuarios/{uid}', fields });
+      await profileRef(uid).update(patch);
+      profileDebug('update:firebase:success', {
+        fields,
+        durationMs: Date.now() - startedAt,
+      });
+    } catch (error) {
+      profileDebug('update:firebase:error', {
+        path: '/usuarios/{uid}',
+        fields,
+        durationMs: Date.now() - startedAt,
+        ...describeError(error),
+      });
+      throw error;
+    }
+  }
+
+  try {
+    requireStudentSession(uid);
+    profileDebug('update:post-session-ok', {
+      durationMs: Date.now() - startedAt,
+    });
+  } catch (error) {
+    profileDebug('update:post-session-lost', {
+      durationMs: Date.now() - startedAt,
+      ...describeError(error),
+    });
+    throw error;
+  }
 };

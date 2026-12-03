@@ -1,17 +1,21 @@
 import React, { useMemo, useState } from 'react';
 import {
-  FlatList, KeyboardAvoidingView, Modal, Platform, StyleSheet,
+  KeyboardAvoidingView, Modal, Platform, SectionList, StyleSheet,
   Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { COLORS } from '../../../shared/theme/colors';
 import { TYPOGRAPHY } from '../../../shared/theme/typography';
-import { FACULTIES, FacultyId } from '../../../shared/config/avatars';
+import {
+  FACULTY_GROUPS,
+  FacultyId,
+  SelectableFacultyId,
+} from '../../../shared/config/avatars';
 
 interface FacultyPickerSheetProps {
   visible: boolean;
   selected: FacultyId | null;
-  onSelect: (id: FacultyId) => void;
+  onSelect: (id: SelectableFacultyId) => void;
   onClose: () => void;
   dark?: boolean;
 }
@@ -22,14 +26,20 @@ export const FacultyPickerSheet = ({ visible, selected, onSelect, onClose, dark 
   const textColor = dark ? '#FFF' : '#1A1A1A';
   const fieldColor = dark ? '#2A2A2A' : '#F4F4F4';
   const borderColor = dark ? '#333' : '#F0F0F0';
+  const sectionColor = dark ? '#9CA3AF' : '#6B7280';
 
-  const results = useMemo(() => {
+  const sections = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    if (!normalized) return FACULTIES;
-    return FACULTIES.filter(item => item.label.toLowerCase().includes(normalized));
+    return FACULTY_GROUPS
+      .map(group => ({
+        title: group.label,
+        data: group.faculties.filter(item =>
+          !normalized || item.label.toLowerCase().includes(normalized)),
+      }))
+      .filter(section => section.data.length > 0);
   }, [query]);
 
-  const choose = (id: FacultyId) => {
+  const choose = (id: SelectableFacultyId) => {
     onSelect(id);
     setQuery('');
     onClose();
@@ -61,20 +71,31 @@ export const FacultyPickerSheet = ({ visible, selected, onSelect, onClose, dark 
             />
           </View>
 
-          <FlatList
-            data={results}
+          <SectionList
+            sections={sections}
             keyExtractor={item => item.id}
             style={styles.list}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
+            stickySectionHeadersEnabled={false}
+            renderSectionHeader={({ section }) => (
+              <Text style={[styles.sectionHeader, { color: sectionColor }]}>
+                {section.title}
+              </Text>
+            )}
             renderItem={({ item }) => (
-              <TouchableOpacity style={[styles.row, { borderBottomColor: borderColor }]} onPress={() => choose(item.id)}>
+              <TouchableOpacity style={[styles.row, { borderBottomColor: borderColor }]} onPress={() => choose(item.id as SelectableFacultyId)}>
                 <Text style={[styles.rowText, selected === item.id && styles.rowTextSelected, { color: textColor }]}>
                   {item.label}
                 </Text>
                 {selected === item.id && <Icon name="check" size={18} color={COLORS.primary} />}
               </TouchableOpacity>
             )}
+            ListEmptyComponent={
+              <Text style={[styles.empty, { color: sectionColor }]}>
+                No se encontraron facultades
+              </Text>
+            }
           />
         </View>
       </KeyboardAvoidingView>
@@ -105,10 +126,24 @@ const styles = StyleSheet.create({
     fontSize: 14, fontFamily: TYPOGRAPHY.primary.regular, color: '#1A1A1A',
   },
   list: { flexGrow: 0 },
+  sectionHeader: {
+    fontSize: 11,
+    fontFamily: TYPOGRAPHY.primary.semiBold,
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    paddingTop: 14,
+    paddingBottom: 6,
+  },
   row: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F0F0F0',
   },
   rowText: { flex: 1, fontSize: 14, fontFamily: TYPOGRAPHY.primary.regular, color: '#444' },
   rowTextSelected: { color: COLORS.primary, fontFamily: TYPOGRAPHY.primary.semiBold },
+  empty: {
+    fontSize: 13,
+    fontFamily: TYPOGRAPHY.primary.regular,
+    textAlign: 'center',
+    paddingVertical: 18,
+  },
 });
