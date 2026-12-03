@@ -30,7 +30,7 @@ interface ProfileEditorProps {
   dark?: boolean;
   onAvatarChange: (avatar: ProfileAvatar) => void;
   onFacultyChange: (faculty: SelectableFacultyId | null) => void;
-  onTaglineChange: (taglineId: string | null) => void;
+  onTaglineChange: (taglineId: string | null, avatar: ProfileAvatar | null, faculty: FacultyId | null) => void;
 }
 
 const AVATAR_CATEGORIES = [
@@ -78,13 +78,13 @@ export const ProfileEditor = ({
       }
     }
     onAvatarChange(id);
-    onTaglineChange(nextTagline);
+    onTaglineChange(nextTagline, id, faculty);
   };
 
   const selectFaculty = (next: SelectableFacultyId | null) => {
     if (next === faculty) return;
     onFacultyChange(next);
-    onTaglineChange(portraitCategory ? getFacultyTaglines(next, portraitCategory)[0]?.id ?? null : null);
+    onTaglineChange(portraitCategory ? getFacultyTaglines(next, portraitCategory)[0]?.id ?? null : null, avatar, next);
   };
 
   return (
@@ -126,7 +126,7 @@ export const ProfileEditor = ({
           style={styles.clearAvatar}
           onPress={() => {
             onAvatarChange(SILHOUETTES[category].id);
-            onTaglineChange(null);
+            onTaglineChange(null, SILHOUETTES[category].id, faculty);
           }}
         >
           <Icon name="close" size={16} color={COLORS.primary} />

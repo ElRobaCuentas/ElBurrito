@@ -12,6 +12,8 @@ import {
   ProfileAvatar,
   FacultyId,
   NO_FACULTY,
+  getPortraitCategory,
+  isProfileTagline,
 } from '../../../shared/config/avatars';
 import type { StudentPreferencePatch } from '../services/studentProfile';
 import { COLORS } from '../../../shared/theme/colors';
@@ -41,21 +43,39 @@ export const AvatarOptionsSheet = ({
   onSave,
   onClose,
 }: AvatarOptionsSheetProps) => {
-  const [draftAvatar, setDraftAvatar] = useState<ProfileAvatar | null>(avatar);
-  const [draftFaculty, setDraftFaculty] = useState<FacultyId | null>(faculty);
-  const [draftTaglineId, setDraftTaglineId] = useState(taglineId);
-  const [facultyTouched, setFacultyTouched] = useState(false);
+  const [avatarEdit, setAvatarEdit] = useState<ProfileAvatar>();
+  const [facultyEdit, setFacultyEdit] = useState<FacultyId | null>();
+  const [taglineEdit, setTaglineEdit] = useState<{
+    id: string | null;
+    category: ReturnType<typeof getPortraitCategory>;
+    faculty: FacultyId | null;
+  }>();
   const submitInFlight = useRef(false);
 
   const palette = dark ? darkPalette : lightPalette;
+  const draftAvatar = avatarEdit ?? avatar;
+  const draftFaculty = facultyEdit === undefined ? faculty : facultyEdit;
+  const draftCategory = getPortraitCategory(draftAvatar);
+  const sameTaglineContext = draftCategory === getPortraitCategory(avatar) && draftFaculty === faculty;
+  const matchingTaglineEdit = taglineEdit?.category === draftCategory && taglineEdit?.faculty === draftFaculty
+    ? taglineEdit
+    : undefined;
+  const candidateTagline = matchingTaglineEdit ? matchingTaglineEdit.id : sameTaglineContext ? taglineId : null;
+  const draftTaglineId = isProfileTagline(candidateTagline, draftAvatar, draftFaculty) ? candidateTagline : null;
+
+  const handleClose = () => {
+    if (!saving && !submitInFlight.current) onClose();
+  };
 
   const handleSave = async () => {
     if (saving || submitInFlight.current) return;
     submitInFlight.current = true;
     const changes: StudentPreferencePatch = {};
-    if (draftAvatar && draftAvatar !== avatar) changes.avatarPreferido = draftAvatar;
-    if (facultyTouched) changes.facultadPreferida = draftFaculty ?? NO_FACULTY;
-    if (draftTaglineId !== taglineId) changes.apodoPreferido = draftTaglineId;
+    if (avatarEdit !== undefined && avatarEdit !== avatar) changes.avatarPreferido = avatarEdit;
+    if (facultyEdit !== undefined && facultyEdit !== faculty) changes.facultadPreferida = facultyEdit ?? NO_FACULTY;
+    if (draftTaglineId !== taglineId || (!sameTaglineContext && draftTaglineId !== null)) {
+      changes.apodoPreferido = draftTaglineId;
+    }
     try {
       await onSave(changes);
     } catch {
@@ -70,10 +90,10 @@ export const AvatarOptionsSheet = ({
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={handleClose}
     >
       <View style={styles.overlay}>
-        <TouchableWithoutFeedback onPress={onClose}>
+        <TouchableWithoutFeedback onPress={handleClose}>
           <View style={styles.backdrop} />
         </TouchableWithoutFeedback>
 
@@ -91,21 +111,24 @@ export const AvatarOptionsSheet = ({
               avatar={draftAvatar}
               faculty={draftFaculty}
               taglineId={draftTaglineId}
-              onTaglineChange={setDraftTaglineId}
+              onTaglineChange={(id, nextAvatar, nextFaculty) => setTaglineEdit({
+                id,
+                category: getPortraitCategory(nextAvatar),
+                faculty: nextFaculty,
+              })}
               name={name}
               dark={dark}
-              onAvatarChange={setDraftAvatar}
-              onFacultyChange={next => {
-                setDraftFaculty(next);
-                setFacultyTouched(true);
+              onAvatarChange={next => {
+                if (next !== draftAvatar) setAvatarEdit(next);
               }}
+              onFacultyChange={setFacultyEdit}
             />
 
             <View style={styles.actions}>
               <TouchableOpacity
                 accessibilityRole="button"
                 style={[styles.action, palette.segment]}
-                onPress={onClose}
+                onPress={handleClose}
                 disabled={saving}
               >
                 <Text style={[styles.actionText, palette.text]}>Cancelar</Text>

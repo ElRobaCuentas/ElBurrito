@@ -1,12 +1,14 @@
 import React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert, BackHandler, Text, TextInput, TouchableOpacity } from 'react-native';
+import { Alert, BackHandler, Modal, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 
 import { ProfilePersonalizationScreen } from '../src/features/auth/screen/ProfilePersonalizationScreen';
 import { CustomDrawer } from '../src/features/map/components/CustomDrawer';
 import { getProfilePresentation } from '../src/features/auth/services/profilePresentation';
 import { AvatarPreview } from '../src/features/auth/components/AvatarPreview';
+import { AvatarOptionsSheet } from '../src/features/auth/components/AvatarOptionsSheet';
+import { ProfileEditor } from '../src/features/auth/components/ProfileEditor';
 import {
   selectNeedsPersonalization,
   selectPersonalizationResolved,
@@ -92,6 +94,7 @@ const mockUseDrawerStore = useDrawerStore as unknown as jest.Mock;
 const mockUseThemeStore = useThemeStore as unknown as jest.Mock;
 
 interface StoreState {
+  uuid: string;
   username: string;
   avatar: string | null;
   faculty: string | null;
@@ -107,6 +110,7 @@ let storeState: StoreState;
 
 const setStore = (overrides: Partial<StoreState> = {}) => {
   storeState = {
+    uuid: 'student-a',
     username: 'Ana',
     avatar: null,
     faculty: null,
@@ -510,7 +514,7 @@ describe('personalización del Burrito desde el Drawer', () => {
   const key = '@burrito_bus_skin';
 
   beforeEach(async () => {
-    await useBusSkinStore.getState().save('original');
+    await act(async () => { await useBusSkinStore.getState().save('original'); });
     jest.mocked(AsyncStorage.setItem).mockClear();
   });
 
@@ -526,7 +530,7 @@ describe('personalización del Burrito desde el Drawer', () => {
 
     await pressText(renderer, 'Personalizar El Burrito');
     const original = renderer.root.findAllByType(TouchableOpacity)
-      .find(button => button.props.accessibilityLabel === 'Original');
+      .find(button => button.props.accessibilityLabel === 'Celeste');
     expect(original?.props.accessibilityState.selected).toBe(true);
     await pressText(renderer, 'Cancelar');
     await pressText(renderer, 'Personalizar perfil');
@@ -571,6 +575,123 @@ describe('edición desde el Drawer', () => {
     await pressText(renderer, 'Personalizar perfil');
     expect(hasText(renderer, 'Personaliza tu perfil')).toBe(true);
   };
+
+  const refreshDrawer = async (renderer: TestRenderer.ReactTestRenderer, changes: Partial<StoreState> = {}) => {
+    storeState = { ...storeState, ...changes };
+    await act(async () => { renderer.update(<CustomDrawer />); });
+  };
+
+  it('refresca los campos intactos y no escribe al guardar sin cambios', async () => {
+    setStore({ avatar: 'hombre-01', faculty: 'psicologia', taglineId: 'mente-maestra' });
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    await refreshDrawer(renderer, { avatar: 'mujer-02', faculty: 'odontologia', taglineId: 'modo-brackets' });
+    expect(renderer.root.findByType(ProfileEditor).props).toMatchObject({
+      avatar: 'mujer-02', faculty: 'odontologia', taglineId: 'modo-brackets',
+    });
+    await pressText(renderer, 'Guardar');
+    expect(storeState.savePreferences).not.toHaveBeenCalled();
+    expect(hasText(renderer, 'Personaliza tu perfil')).toBe(false);
+  });
+
+  it('conserva el retrato elegido y descarta su apodo anterior si cambia la facultad confirmada', async () => {
+    setStore({ avatar: 'hombre-01', faculty: 'odontologia', taglineId: 'modo-brackets' });
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    await pressLabel(renderer, 'Avatar 2');
+    await refreshDrawer(renderer, { avatar: 'hombre-03', faculty: 'psicologia', taglineId: 'mente-maestra' });
+    expect(renderer.root.findByType(ProfileEditor).props).toMatchObject({
+      avatar: 'hombre-02', faculty: 'psicologia', taglineId: 'mente-maestra',
+    });
+    await pressText(renderer, 'Guardar');
+    expect(storeState.savePreferences).toHaveBeenCalledWith({ avatarPreferido: 'hombre-02' });
+  });
+
+  it('conserva la facultad elegida sin guardar un apodo de la categoría anterior', async () => {
+    setStore({ avatar: 'hombre-01', faculty: 'psicologia', taglineId: 'mente-maestra' });
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    await selectFaculty(renderer, 'Facultad de Odontología');
+    await pressLabel(renderer, 'Avatar 1');
+    await refreshDrawer(renderer, { avatar: 'mujer-02', taglineId: 'modo-terapia' });
+    expect(renderer.root.findByType(ProfileEditor).props).toMatchObject({
+      avatar: 'mujer-02', faculty: 'odontologia', taglineId: null,
+    });
+    await pressText(renderer, 'Guardar');
+    expect(storeState.savePreferences).toHaveBeenCalledWith({ facultadPreferida: 'odontologia', apodoPreferido: null });
+  });
+
+  it('conserva una rotación deliberada si solo cambia el retrato confirmado dentro de la misma categoría', async () => {
+    setStore({ avatar: 'hombre-01', faculty: 'odontologia', taglineId: 'modo-brackets' });
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    await pressLabel(renderer, 'Avatar 1');
+    await refreshDrawer(renderer, { avatar: 'hombre-02', taglineId: 'caza-muelas' });
+    await pressText(renderer, 'Guardar');
+    expect(storeState.savePreferences).toHaveBeenCalledWith({ apodoPreferido: 'don-colmillo' });
+  });
+
+  it.each(['confirma', 'falla'] as const)('bloquea los cierres y envíos duplicados hasta que el guardado %s', async outcome => {
+    let finish!: () => void;
+    let fail!: (error: Error) => void;
+    storeState.savePreferences.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    }));
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    await pressLabel(renderer, 'Avatar 1');
+    const sheet = renderer.root.findByType(AvatarOptionsSheet);
+    const getAction = (label: string) => sheet.findAllByType(TouchableOpacity).find(button =>
+      button.findAllByType(Text).some(text => text.props.children === label),
+    )!.props.onPress;
+    const save = getAction('Guardar');
+    await act(async () => {
+      save();
+      save();
+      getAction('Cancelar')();
+      sheet.findAllByType(Modal)[0].props.onRequestClose();
+      sheet.findAllByType(TouchableWithoutFeedback)[0].props.onPress();
+    });
+    expect(storeState.savePreferences).toHaveBeenCalledTimes(1);
+    expect(hasText(renderer, 'Personaliza tu perfil')).toBe(true);
+
+    mockUseDrawerStore.mockReturnValue({ isOpen: false, closeDrawer: jest.fn() });
+    await refreshDrawer(renderer, { isSavingPreferences: true });
+    expect(hasText(renderer, 'Guardando…')).toBe(true);
+    await act(async () => {
+      if (outcome === 'confirma') finish();
+      else fail(new Error('offline'));
+    });
+    if (outcome === 'confirma') {
+      expect(hasText(renderer, 'Personaliza tu perfil')).toBe(false);
+    } else {
+      await refreshDrawer(renderer, { isSavingPreferences: false });
+      expect(renderer.root.findByType(ProfileEditor).props.avatar).toBe('hombre-01');
+      expect(Alert.alert).toHaveBeenCalledWith('No se guardaron los cambios', 'Comprueba tu conexión e inténtalo de nuevo.');
+      await pressText(renderer, 'Guardar');
+      expect(storeState.savePreferences).toHaveBeenNthCalledWith(2, { avatarPreferido: 'hombre-01' });
+      expect(hasText(renderer, 'Personaliza tu perfil')).toBe(false);
+    }
+  });
+
+  it('una respuesta de otro UID no cierra una hoja abierta después', async () => {
+    let finish!: () => void;
+    storeState.savePreferences.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    await pressLabel(renderer, 'Avatar 1');
+    const save = renderer.root.findByType(AvatarOptionsSheet).findAllByType(TouchableOpacity).find(button =>
+      button.findAllByType(Text).some(text => text.props.children === 'Guardar'),
+    )!;
+    await act(async () => { save.props.onPress(); });
+    await refreshDrawer(renderer, { uuid: 'student-b' });
+    expect(hasText(renderer, 'Personaliza tu perfil')).toBe(false);
+    await openEditor(renderer);
+    await pressLabel(renderer, 'Avatar 2');
+    await act(async () => { finish(); });
+    expect(renderer.root.findByType(ProfileEditor).props.avatar).toBe('hombre-02');
+  });
 
   it('presenta la elección confirmada, descarta la rotación al cancelar y puede guardar solo el apodo', async () => {
     setStore({ avatar: 'hombre-01', faculty: 'odontologia', taglineId: 'modo-brackets' });

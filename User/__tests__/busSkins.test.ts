@@ -8,9 +8,9 @@ import {
 } from '../src/shared/config/busSkins';
 
 describe('bus skins', () => {
-  it('ofrece exactamente Original y Rojo, con Original por defecto', () => {
+  it('ofrece exactamente Celeste y Rojo, con Celeste por defecto', () => {
     expect(BUS_SKINS.map(({ id, label }) => [id, label])).toEqual([
-      ['original', 'Original'], ['rojo', 'Rojo'],
+      ['original', 'Celeste'], ['rojo', 'Rojo'],
     ]);
     expect(DEFAULT_BUS_SKIN_ID).toBe('original');
   });
