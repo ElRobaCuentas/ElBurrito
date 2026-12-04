@@ -4,7 +4,6 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
 import database from '@react-native-firebase/database';
-import auth from '@react-native-firebase/auth';
 
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { GOOGLE_WEB_CLIENT_ID } from '@env';
@@ -13,6 +12,7 @@ import { StackNavigator } from './navigations/StackNavigator';
 import { useUserStore } from '../store/userStore'; 
 import { useThemeStore } from '../store/themeStore'; 
 import BootSplash from 'react-native-bootsplash';
+import { useBusSkinStore } from '../store/busSkinStore';
 
 GoogleSignin.configure({
   webClientId: GOOGLE_WEB_CLIENT_ID,
@@ -38,7 +38,7 @@ const CustomDarkTheme = {
 const App = () => {
   const appState = useRef(AppState.currentState);
 
-  const userHydrated        = useUserStore((state: any) => state._hasHydrated);
+  const userHydrated        = useUserStore(state => state._hasHydrated);
   const themeHydrated       = useThemeStore((state: any) => state._hasHydrated);
   const isDarkMode          = useThemeStore((state: any) => state.isDarkMode);
   const loadThemeFromStorage = useThemeStore((state: any) => state.loadThemeFromStorage);
@@ -52,6 +52,7 @@ const App = () => {
         database().goOffline();
       } else if (appState.current.match(/inactive|background/) && nextAppState === 'active') {
         database().goOnline();
+        useUserStore.getState().refreshProfile().catch(() => {});
       }
       appState.current = nextAppState;
     });
@@ -60,17 +61,12 @@ const App = () => {
 
   useEffect(() => {
     loadThemeFromStorage();
-  }, []);
+  }, [loadThemeFromStorage]);
 
-  // ── Watchdog de sesión ────────────────────────────────────────────────────
+  useEffect(() => useUserStore.getState().observeSession(), []);
+
   useEffect(() => {
-    const unsubscribe = auth().onAuthStateChanged((firebaseUser) => {
-      const isLoggedIn = useUserStore.getState().isLoggedIn;
-      if (isLoggedIn && !firebaseUser) {
-        useUserStore.getState().logout();
-      }
-    });
-    return () => unsubscribe();
+    useBusSkinStore.getState().restore();
   }, []);
 
   return (

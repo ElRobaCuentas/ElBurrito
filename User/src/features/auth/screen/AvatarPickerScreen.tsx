@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -8,97 +8,67 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  Image,
   ActivityIndicator,
   Alert,
-  useWindowDimensions,
 } from 'react-native';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import { StackNavigationProp } from '@react-navigation/stack';
-import Animated, {
-  FadeInDown, FadeInUp,
-  useSharedValue, useAnimatedStyle,
-  withRepeat, withSequence, withTiming,
-} from 'react-native-reanimated';
+import { useNavigation, usePreventRemove, useRoute, RouteProp } from '@react-navigation/native';
+import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import database from '@react-native-firebase/database';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 
 import { RootStackParams }        from '../../../app/navigations/StackNavigator';
-import { firebaseDatabase }       from '../../../shared/config/firebase';
-import { useUserStore, AvatarId } from '../../../store/userStore';
+import { completeStudentProfile } from '../services/studentProfile';
+import { cancelStudentProfileConfirmation, enterStudentSession } from '../services/studentSession';
 import { COLORS }                 from '../../../shared/theme/colors';
 import { TYPOGRAPHY }             from '../../../shared/theme/typography';
 
-type NavProp       = StackNavigationProp<RootStackParams, 'AvatarPickerScreen'>;
 type RoutePropType = RouteProp<RootStackParams, 'AvatarPickerScreen'>;
 
-const AVATARES = [
-  { id: 'ingeniero',   label: 'INGENIERÍA',           url: require('../../../assets/INGENIERO.png'),  color: '#FF5757' },
-  { id: 'economista',  label: 'CIENCIAS ECONÓMICAS',  url: require('../../../assets/ECONOMISTA.png'), color: '#FFBD59' },
-  { id: 'salud',       label: 'CIENCIAS DE LA SALUD', url: require('../../../assets/SALUD.png'),      color: '#8C52FF' },
-  { id: 'humanidades', label: 'HUMANIDADES',           url: require('../../../assets/HUMANIDADES.png'),color: '#5CE1E6' },
-];
-
 export const AvatarPickerScreen = () => {
-  const navigation = useNavigation<NavProp>();
   const route      = useRoute<RoutePropType>();
+  const navigation = useNavigation();
   const insets     = useSafeAreaInsets();
-  const { width: screenWidth } = useWindowDimensions();
-  const { login }  = useUserStore();
 
-  const { uid, displayName, email } = route.params;
+  const { uid, displayName, method } = route.params;
 
   // ── Estado ────────────────────────────────────────────────────────────────
-  // Pre-rellenado con el nombre de Google, el usuario puede cambiarlo
+  // Pre-rellenado con el nombre de Auth si está disponible.
   const [username,   setUsername]   = useState(displayName ?? '');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading,    setLoading]    = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const operationInFlight = useRef(false);
 
-  // ── Breathing animation (igual que SignUpScreen) ──────────────────────────
-  const breathing = useSharedValue(1);
-  useEffect(() => {
-    breathing.value = withRepeat(
-      withSequence(
-        withTiming(1.03, { duration: 2000 }),
-        withTiming(1,    { duration: 2000 }),
-      ),
-      -1, true,
-    );
-  }, []);
-  const breathingStyle = useAnimatedStyle(() => ({ transform: [{ scale: breathing.value }] }));
-
-  // ── Tamaños del grid (igual que SignUpScreen) ─────────────────────────────
-  const horizontalPadding = 24;
-  const gap                = 16;
-  const avatarWrapperWidth = (screenWidth - horizontalPadding * 2 - gap) / 2;
-  const circleSize         = avatarWrapperWidth * 0.78;
+  usePreventRemove(true, async ({ data }) => {
+    if (operationInFlight.current) return;
+    operationInFlight.current = true;
+    setCancelling(true);
+    try {
+      await cancelStudentProfileConfirmation(uid, method);
+    } catch {
+      Alert.alert('No se pudo cancelar', 'No se pudo cerrar la sesión. Inténtalo de nuevo.');
+      return;
+    } finally {
+      operationInFlight.current = false;
+      setCancelling(false);
+    }
+    navigation.dispatch(data.action);
+  });
 
   // ── Confirmar ─────────────────────────────────────────────────────────────
   const handleConfirm = async () => {
+    if (operationInFlight.current) return;
     if (username.trim().length < 3) {
       Alert.alert('Nombre muy corto', 'Mínimo 3 caracteres.');
       return;
     }
-    if (!selectedId) {
-      Alert.alert('Sin facultad', 'Elige tu facultad primero.');
-      return;
-    }
-
+    operationInFlight.current = true;
     setLoading(true);
     try {
-      await firebaseDatabase.ref(`/usuarios/${uid}`).set({
-        nombre:         username.trim(),
-        avatar:         selectedId,
-        email:          email,
-        rol:            'estudiante',
-        ultimaConexion: database.ServerValue.TIMESTAMP,
-      });
-
-      login(uid, username.trim(), selectedId as AvatarId, email);
+      const profile = await completeStudentProfile(uid, username);
+      enterStudentSession(profile, method);
     } catch {
       Alert.alert('Error', 'No se pudo guardar tu perfil. Inténtalo de nuevo.');
     } finally {
+      operationInFlight.current = false;
       setLoading(false);
     }
   };
@@ -123,7 +93,7 @@ export const AvatarPickerScreen = () => {
             style={styles.titleWrapper}
           >
             <Text style={styles.step}>ÚLTIMO PASO</Text>
-            <Text style={styles.title}>Personaliza{'\n'}tu perfil</Text>
+          <Text style={styles.title}>Confirma{'\n'}tu nombre</Text>
           </Animated.View>
 
           {/* CAMPO DE NOMBRE */}
@@ -148,79 +118,28 @@ export const AvatarPickerScreen = () => {
             </Text>
           </Animated.View>
 
-          {/* GRID DE AVATARES */}
-          <Animated.View
-            entering={FadeInDown.delay(250).springify().damping(25)}
-            style={styles.avatarSection}
-          >
-            <Text style={styles.avatarSectionTitle}>ELIGE TU FACULTAD</Text>
-            <View style={[styles.avatarGrid, { gap }]}>
-              {AVATARES.map((item) => {
-                const isSelected = selectedId === item.id;
-                return (
-                  <Animated.View
-                    key={item.id}
-                    style={[{ width: avatarWrapperWidth }, breathingStyle]}
-                  >
-                    <TouchableOpacity
-                      activeOpacity={0.8}
-                      onPress={() => setSelectedId(item.id)}
-                      style={[
-                        styles.avatarButton,
-                        isSelected && { borderColor: item.color, borderWidth: 2.5 },
-                      ]}
-                    >
-                      <View style={[
-                        styles.circle,
-                        {
-                          width: circleSize,
-                          height: circleSize,
-                          borderRadius: circleSize / 2,
-                          backgroundColor: isSelected ? item.color + '40' : item.color + '22',
-                          overflow: 'hidden',
-                        },
-                      ]}>
-                        <Image
-                          source={item.url}
-                          style={{ width: circleSize, height: circleSize, borderRadius: circleSize / 2 }}
-                          resizeMode="cover"
-                        />
-                      </View>
-
-                      <Text style={[
-                        styles.avatarLabel,
-                        isSelected && { color: item.color, fontFamily: TYPOGRAPHY.primary.bold },
-                      ]}>
-                        {item.label}
-                      </Text>
-
-                      {isSelected && (
-                        <View style={[styles.checkBadge, { backgroundColor: item.color }]}>
-                          <Icon name="check" size={10} color="#FFF" />
-                        </View>
-                      )}
-                    </TouchableOpacity>
-                  </Animated.View>
-                );
-              })}
-            </View>
-          </Animated.View>
-
           {/* BOTÓN */}
           <Animated.View
             entering={FadeInDown.delay(350).springify().damping(25)}
             style={styles.actionsWrapper}
           >
             <TouchableOpacity
-              style={[styles.btnConfirm, loading && styles.btnDisabled]}
+              style={[styles.btnConfirm, (loading || cancelling) && styles.btnDisabled]}
               activeOpacity={0.85}
               onPress={handleConfirm}
-              disabled={loading}
+              disabled={loading || cancelling}
             >
               {loading
                 ? <ActivityIndicator color="#FFF" />
                 : <Text style={styles.btnConfirmText}>¡Listo, vamos!</Text>
               }
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.btnCancel}
+              onPress={() => navigation.goBack()}
+              disabled={loading || cancelling}
+            >
+              <Text style={styles.btnCancelText}>Cancelar</Text>
             </TouchableOpacity>
           </Animated.View>
 
@@ -271,41 +190,6 @@ const styles = StyleSheet.create({
     color: '#AAAAAA',
   },
 
-  avatarSection: { marginBottom: 8 },
-  avatarSectionTitle: {
-    fontSize: 13,
-    fontFamily: TYPOGRAPHY.primary.bold,
-    color: '#1A1A1A',
-    letterSpacing: 1.2,
-    marginBottom: 16,
-  },
-  avatarGrid:   { flexDirection: 'row', flexWrap: 'wrap' },
-  avatarButton: {
-    alignItems: 'center',
-    borderRadius: 18,
-    padding: 8,
-    marginBottom: 8,
-  },
-  circle: { justifyContent: 'center', alignItems: 'center' },
-  avatarLabel: {
-    marginTop: 8,
-    fontSize: 10,
-    fontFamily: TYPOGRAPHY.primary.semiBold,
-    color: '#888',
-    textAlign: 'center',
-    letterSpacing: 0.5,
-  },
-  checkBadge: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-
   actionsWrapper: { marginTop: 16 },
   btnConfirm: {
     backgroundColor: COLORS.primary,
@@ -316,4 +200,6 @@ const styles = StyleSheet.create({
   },
   btnDisabled:    { opacity: 0.6 },
   btnConfirmText: { color: '#FFF', fontSize: 16, fontFamily: TYPOGRAPHY.primary.semiBold },
+  btnCancel: { alignItems: 'center', paddingVertical: 16 },
+  btnCancelText: { color: COLORS.primary, fontSize: 16, fontFamily: TYPOGRAPHY.primary.semiBold },
 });

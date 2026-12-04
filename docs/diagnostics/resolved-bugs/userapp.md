@@ -15,6 +15,10 @@ La implementación actual reconcilia el estado persistido con `firebaseUser` med
 Lección
 Un Context de React vive mientras la app está abierta — es memoria volátil. AsyncStorage es el disco duro del teléfono — persiste entre sesiones. Firebase Auth ya gestiona la persistencia del token de Google internamente; no hay que guardarlo manualmente. La arquitectura correcta es: AsyncStorage como caché de arranque rápido (sin red) + Firebase Auth como árbitro final de validez de sesión (local, sin red). Nunca bloquear el splash con llamadas a la base de datos — el watchdog debe correr en segundo plano sin detener la experiencia del usuario.
 
+**Evolución:** lo anterior conserva la solución histórica. Para la restauración
+vigente mediante Firebase Auth y caché de perfil asociada al UID, consulte
+[Arquitectura de El Burrito §4](../../architecture/overview.md#4-arquitectura-de-el-burrito).
+
 
 ## CASO 007 — Google Sign-In falla en APK release por SHA-1 no registrado
 Síntoma

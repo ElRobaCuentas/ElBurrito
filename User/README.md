@@ -15,10 +15,21 @@ Conoce los demás productos en el [README principal](../README.md).
 - Cambiar entre tema claro y oscuro; la preferencia se conserva.
 - Enviar una calificación y un comentario desde el menú lateral.
 
+El código de `main` incorpora dos opciones para la próxima versión:
+
+- **Personalizar perfil:** elegir un avatar y una facultad es opcional. Se puede
+  elegir un apodo con un retrato y una facultad compatible. Las preferencias
+  se guardan en la cuenta y pueden editarse desde el menú lateral.
+- **Personalizar El Burrito:** elegir **Celeste** o **Rojo** para el marcador del
+  mapa. La elección se guarda en el dispositivo y no depende de la cuenta.
+
 ## Disponibilidad
 
 El Burrito está desarrollado para **Android**. Este README todavía no ofrece
 un enlace público de descarga o de instalación desde una tienda.
+
+La versión distribuida es **1.2.1 (4)**. Las dos personalizaciones están
+integradas en `main` y previstas para **1.3.0 (5)**, todavía sin publicar.
 
 Las instrucciones de **Desarrollo local** son para ejecutar la aplicación
 desde el código fuente; no son pasos que deba seguir un estudiante para
@@ -117,15 +128,15 @@ documentación técnica enlazada al final.
 Esta carpeta contiene **El Burrito**, identificado como `BurritoUserApp`
 en la configuración de la app. Recibe las ubicaciones de **PILOTO**:
 no captura el GPS del bus ni inicia o detiene sus recorridos. La gestión
-de perfiles de conductores, buses y programación mensual corresponde a **CENTRAL**. El Burrito 1.2.0 (3) mantiene su listener público de `/ubicacion_buses` sin matrícula fija; el cambio de cuenta técnica, calendario o bus operativo no cambia ese contrato ni requiere modificar la app.
+de perfiles de conductores, buses y programación mensual corresponde a **CENTRAL**. El Burrito mantiene su listener público de `/ubicacion_buses` sin matrícula fija; el cambio de cuenta técnica, calendario o bus operativo no cambia ese contrato ni requiere modificar la app.
 
 ```text
 src/
 ├── app/          # Inicio, splash y navegación
 ├── features/
-│   ├── auth/     # Sesión y pantallas de acceso
+│   ├── auth/     # Sesión, acceso, perfil y hojas de personalización
 │   └── map/      # Mapa, paraderos, seguimiento y comentarios
-├── shared/       # Configuración de Firebase y tema visual
+├── shared/       # Firebase, catálogos y tema visual
 └── store/        # Estado compartido con Zustand
 ```
 
@@ -133,8 +144,9 @@ El flujo de ubicación es **Firebase RTDB → servicio de mapa → store de
 Zustand → mapa**. Se reciben ubicaciones de varias unidades desde
 `/ubicacion_buses`, pero el mapa selecciona la unidad activa con la
 publicación más reciente. Los comentarios se envían a `/comentarios`.
-La sesión se conserva con Zustand y AsyncStorage; el arranque espera a
-restaurar la sesión y el tema antes de mostrar la navegación.
+Firebase Auth identifica la sesión y Zustand gestiona el perfil, con caché
+de AsyncStorage asociada al UID. El arranque espera la hidratación de perfil
+y tema; el icono del Burrito se restaura por separado.
 
 La base técnica es React Native **0.83.1**, TypeScript estricto, Zustand
 **5.x**, React Native Firebase **23.8.x**, `@rnmapbox/maps` **10.2.x** y
@@ -149,6 +161,7 @@ Para otros temas, consultar el [mapa de documentación del monorepo](../docs/AGE
 |-----------|-----------|
 | [Versionado y publicación](../docs/engineering/versioning-and-releases.md) | Procedimiento oficial de entregas Android, firmas, artefactos y distribución. |
 | [Arquitectura](../docs/architecture/overview.md) | Componentes y flujo de datos entre aplicaciones. |
+| [Acceso y personalización](../docs/architecture/flows.md#55-autenticación-de-el-burrito) | Registro, perfil, apariencia y comportamiento sin conexión. |
 | [Esquema Firebase](../docs/architecture/firebase-schema.md) | Nodos y payloads de Realtime Database. |
 | [Diagnóstico](../docs/diagnostics/troubleshooting.md) | Limitaciones y problemas conocidos. |
 | [Decisiones](../docs/adr/README.md) | Decisiones de arquitectura e historial técnico. |

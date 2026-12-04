@@ -54,10 +54,10 @@ export const MapScreen = () => {
     const initAnalytics = async () => {
       try {
         const uid = useUserStore.getState().uuid ?? 'anonimo';
-        const avatar = useUserStore.getState().avatar ?? 'desconocido';
+        const faculty = useUserStore.getState().faculty ?? 'desconocido';
 
         await analytics().setUserId(uid);
-        await analytics().setUserProperty('facultad', avatar);
+        await analytics().setUserProperty('facultad', faculty);
         await analytics().logEvent('mapa_abierto', {
           metodo_ingreso: 'auto_login'
         });

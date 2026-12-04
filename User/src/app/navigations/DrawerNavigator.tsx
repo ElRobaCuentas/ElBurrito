@@ -11,7 +11,6 @@ import {
   StyleSheet,
   Switch,
   useColorScheme,
-  Image,
   ImageBackground,
   Alert,
 } from 'react-native';
@@ -19,22 +18,17 @@ import { logoutStudent } from '../../features/auth/services/studentLogout';
 import { MapScreen } from '../../features/map/screen/MapScreen';
 import { COLORS } from '../../shared/theme/colors';
 import { useThemeStore } from '../../store/themeStore';
-import { useUserStore, AvatarId } from '../../store/userStore';
+import { useUserStore } from '../../store/userStore';
+import { getFaculty } from '../../shared/config/avatars';
+import { AvatarPreview } from '../../features/auth/components/AvatarPreview';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import LinearGradient from 'react-native-linear-gradient';
 
 const Drawer = createDrawerNavigator();
 
-const AVATAR_IMAGES: Record<AvatarId, any> = {
-  economista: require('../../assets/ECONOMISTA.png'),
-  humanidades: require('../../assets/HUMANIDADES.png'),
-  ingeniero: require('../../assets/INGENIERO.png'),
-  salud: require('../../assets/SALUD.png'),
-};
-
 export const CustomDrawerContent = (props: any) => {
   const { isDarkMode, toggleTheme } = useThemeStore();
-  const { username, avatar, logout } = useUserStore();
+  const { username, avatar, faculty, logout } = useUserStore();
   const logoutInFlight = useRef(false);
 
   const handleLogout = async () => {
@@ -67,9 +61,7 @@ export const CustomDrawerContent = (props: any) => {
   const drawerBg = isDarkMode ? 'rgba(20, 20, 20, 0.97)' : 'rgba(255, 255, 255, 0.95)';
   const cardBg = isDarkMode ? '#252525' : '#FFFFFF';
 
-  const selectedAvatarImage = (avatar && AVATAR_IMAGES[avatar]) 
-  ? AVATAR_IMAGES[avatar] 
-  : AVATAR_IMAGES.ingeniero;
+  const facultyLabel = faculty ? getFaculty(faculty)?.shortLabel ?? 'ESTUDIANTE' : 'ESTUDIANTE';
 
   return (
     <ImageBackground>
@@ -84,7 +76,7 @@ export const CustomDrawerContent = (props: any) => {
           {/* HEADER CON TU AVATAR */}
           <View style={styles.drawerHeader}>
             <View style={[styles.avatarContainer, { borderColor: isDarkMode ? '#FFF' : COLORS.primary }]}>
-              <Image source={selectedAvatarImage} style={styles.avatarImage} />
+              <AvatarPreview avatar={avatar} style={styles.avatarPreview} />
             </View>
             <Text style={[styles.userName, { color: textColor }]}>
               {username || 'Sanmarquino'}
@@ -92,7 +84,7 @@ export const CustomDrawerContent = (props: any) => {
             <View style={styles.statusBadge}>
               <Icon name="badge-account-horizontal" size={14} color="#FFF" />
               <Text style={styles.userStatusText}>
-                {avatar ? avatar.toUpperCase() : 'ESTUDIANTE'} UNMSM
+                {facultyLabel.toUpperCase()} UNMSM
               </Text>
             </View>
           </View>
@@ -188,7 +180,7 @@ const styles = StyleSheet.create({
     shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 10,
     overflow: 'hidden',
   },
-  avatarImage: { width: '90%', height: '90%', resizeMode: 'contain' },
+  avatarPreview: { width: '90%', height: '90%', borderRadius: 45 },
   userName: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5, marginBottom: 5 },
   statusBadge: {
     flexDirection: 'row', backgroundColor: COLORS.primary,

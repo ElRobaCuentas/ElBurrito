@@ -23,6 +23,9 @@ jest.mock('@react-native-firebase/database', () => ({
   default: { ServerValue: { TIMESTAMP: 0 } },
 }));
 jest.mock('@react-native-firebase/analytics', () => jest.fn());
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
+);
 jest.mock('@react-native-google-signin/google-signin', () => ({
   GoogleSignin: {},
 }));
@@ -156,9 +159,11 @@ describe('CustomDrawer feedback I04', () => {
     mockUseUserStore.mockReturnValue({
       username: 'Ana',
       avatar: 'ingeniero',
+      faculty: 'ingenieria-industrial',
       uuid: 'uid-local-distinto',
       email: 'ana@example.com',
       setAvatar: jest.fn(),
+      setFaculty: jest.fn(),
       logout: jest.fn(),
       nickname: 'ana',
     });

@@ -112,24 +112,67 @@ comentarios. Los permisos vigentes se detallan en `firebase-schema.md` §9.
 
 ### 5.5 Autenticación de El Burrito
 
-```
-SignInScreen.handleEmailLogin()
-    ↓
-firebaseAuth.signInWithEmailAndPassword(email, password)
-    ↓
-Lee /usuarios/{uid}
-    ↓
-Actualiza /usuarios/{uid}/ultimaConexion = ServerValue.TIMESTAMP
-    ↓
-userStore.login(uid, username, avatar, email, 'estudiante')
-    ↓
-StackNavigator detecta isLoggedIn=true → DrawerNavigator → MapScreen
-```
+- **Alta por correo:** `SignUpScreen` crea la cuenta en Firebase Auth y completa
+  el perfil con el nombre del formulario mediante `completeStudentProfile()`.
+- **Acceso por correo o Google:** tras autenticar, `resolveStudentSignIn()`
+  lee el perfil propio. Si ya existe se usa tal cual; si falta o está incompleto,
+  `AvatarPickerScreen` pide confirmar el nombre, pese a su nombre técnico. Una
+  lectura fallida no se trata como perfil ausente. Cancelar la selección de
+  cuenta Google no completa el acceso; cancelar la confirmación de nombre
+  cierra Auth antes de salir, sin escribir el perfil.
+- **Entrada:** `enterStudentSession()` llama a `userStore.login(profile)`.
+  `ultimaConexion` y los eventos de acceso se intentan sin bloquear. La
+  navegación muestra la personalización si sigue pendiente, o el mapa si ya
+  está resuelta. Consulte el [contrato RTDB](firebase-schema.md#5-perfiles-de-estudiantes).
 
-La API correcta es `signInWithEmailAndPassword`. El login con Google usa
-`@react-native-google-signin/google-signin`, configurado con `webClientId` y
-`offlineAccess:true`; `AvatarPickerScreen` completa el registro cuando
-corresponde.
+### 5.5.1 Personalización inicial y desde el menú lateral
+
+`ProfilePersonalizationScreen` ofrece la personalización opcional a cuentas
+nuevas y existentes que todavía no la han resuelto. **Guardar y continuar**
+confirma el parche en RTDB; **Omitir por ahora** —también Atrás de Android en
+esa pantalla— descarta el borrador y solo marca la resolución. Desde
+**Personalizar perfil**, `AvatarOptionsSheet` permite editar después. Guardar
+envía solo cambios; cancelar antes de enviarlos descarta el borrador.
+
+Ambas pantallas usan `ProfileEditor`. Las categorías describen el estilo del
+personaje. `avatars.ts` reúne 12 retratos y dos siluetas (`src/assets/avatars/`)
+y 17 facultades seleccionables en cinco áreas; las tres históricas no se
+ofrecen para nuevas selecciones. `facultyTaglines.ts` aporta 136 entradas de
+apodos (cuatro por facultad seleccionable y categoría). Con un retrato y una
+facultad seleccionable, pulsar un retrato de la misma categoría avanza de forma
+cíclica. Cambiar de facultad reinicia la selección; las facultades históricas
+mantienen un apodo fijo por categoría. Las siluetas no tienen apodo.
+
+### 5.5.2 Personalización del icono del Burrito
+
+**Personalizar El Burrito** abre `BusSkinSheet`, con **Celeste** (`original`,
+predeterminado) y **Rojo** (`rojo`), tanto en tema claro como oscuro. Cancelar
+descarta el borrador. Guardar escribe en el dispositivo mediante `busSkinStore`;
+solo el guardado correcto aplica la selección, sin requerir red ni depender
+de la cuenta. Si falla, el mapa conserva la apariencia previa y la hoja deja
+reintentar.
+
+En `busSkins.ts`, `previewImage` apunta a las ilustraciones del selector
+(`assets/buses/azul.png` y `rojo.png`); `mapImage` apunta al icono original
+(`assets/bus.png`) y a su variante roja ya generada (`assets/buses/bus-red.png`).
+`Map.tsx` registra ambos con `Mapbox.Images` y usa el elegido en `iconImage`.
+No se recolorea en ejecución ni se modifica la lógica de selección del bus,
+seguimiento, radar, orientación, desplazamiento o cámara.
+
+### 5.5.3 Restauración y falta de conexión
+
+Con Auth y caché del mismo UID se puede recuperar el perfil sin esperar a RTDB.
+La caché antigua solo aporta identidad; sin un perfil local utilizable se
+mantiene el flujo de acceso hasta obtener un perfil remoto válido. El store
+vuelve a consultar al conectar y solicita una actualización al regresar al
+primer plano. Una lectura fallida no borra el perfil que ya esté en uso.
+
+Guardar elecciones de perfil exige conexión y un perfil remoto confirmado;
+el borrador no reemplaza el perfil local antes de la confirmación. Omitir puede
+continuar sin conexión: se intenta guardar una marca pendiente por UID y
+sincronizar solo esa marca al recuperar las condiciones de guardado. El
+[cierre de sesión](overview.md#logout-estudiantil) no borra esa marca ni la
+apariencia local del Burrito.
 
 ### 5.6 Flujo administrativo
 
@@ -232,13 +275,17 @@ pertenecen al README de cada aplicación; esta tabla es el mapa de arquitectura.
 | `src/features/map/screen/MapScreen.tsx` | Orquestador del mapa y ciclo start/stop del store |
 | `src/features/map/components/Map.tsx` | Canvas Mapbox, selección y render del marcador, ruta, radar |
 | `src/features/map/components/MapBranding.tsx` | Estado moving/stopped/offline |
-| `src/features/map/components/CustomDrawer.tsx` | Perfil, tema, feedback y logout |
+| `src/features/map/components/CustomDrawer.tsx` | Edición de perfil y apariencia del Burrito, tema, feedback y logout |
 | `src/features/map/services/map_service.ts` | Listener RTDB, validación I06 y feedback |
 | `src/features/map/utils/geo.ts` | Haversine (`calculateDistance`) |
 | `src/features/map/utils/movement.ts` | Estrategia C experimental y su memoria |
 | `src/features/auth/services/studentLogout.ts` | Logout estudiantil y tareas best-effort |
+| `src/features/auth/services/` | `studentSession.ts`: acceso; `studentProfile.ts`: contrato RTDB; `studentProfileCache.ts`: caché por UID; `profilePresentation.ts`: distintivo del perfil |
+| `src/features/auth/screen/ProfilePersonalizationScreen.tsx`, `src/features/auth/components/` | Invitación, editor compartido, selector de facultad y hoja de apariencia del Burrito |
+| `src/shared/config/avatars.ts`, `facultyTaglines.ts`, `busSkins.ts` | Catálogos y referencias a recursos gráficos |
 | `src/store/burritoLocationStore.ts` | Tracking, dedup, caducidad y clasificación de movimiento |
-| `src/store/userStore.ts` | Sesión persistente del estudiante |
+| `src/store/userStore.ts` | Sesión, restauración y guardado confirmado del perfil |
+| `src/store/busSkinStore.ts` | Restauración y guardado local de la apariencia del marcador |
 | `src/store/themeStore.ts` | Dark mode con AsyncStorage |
 | `src/shared/config/firebase.ts` | Instancia compartida de Firebase |
 
@@ -252,10 +299,14 @@ Firebase es el backend administrado del tracking y del panel. PULSO añade un Wo
 |----------|------------------|------------|----------|
 | Firebase Auth | Cuenta técnica | Login email/password + Google Sign-In | Login y alta de administradores con app temporal |
 | Firebase RTDB | Publica por placa; lee bus operativo y directorio mensual | `/ubicacion_buses` (listen), `/usuarios`, `/comentarios` | Gestión de configuración y listas |
-| Firebase Analytics | No | Eventos de usuario (mapa abierto, mapa centrado) | No documentado como uso activo |
+| Firebase Analytics | No | Eventos de usuario, incluidos los del mapa y `bus_skin_cambiada` | No documentado como uso activo |
 | Firebase Crashlytics | Sí (`setUserId` con UID o cadena vacía) | Configuración presente; no se acreditó telemetría activa en esta revisión | No documentado como uso activo |
 | `ServerValue.TIMESTAMP` | No | Sí (`ultimaConexion`, feedback) | No; los registros administrativos usan `Date.now()` |
 | Firebase Hosting | No | No | Sirve `dist/` con rewrites SPA y cache de assets |
+
+El Burrito intenta registrar `bus_skin_cambiada` con `{ skin: 'original' | 'rojo' }`
+solo tras guardar un cambio efectivo de apariencia. Analytics no condiciona
+el guardado ni el renderizado.
 
 > **Identidad y diagnóstico (I11):** `DriverApp.tsx` solicita
 > `setUserId(uid)` cuando Firebase Auth entrega un usuario y `setUserId('')`
@@ -267,15 +318,16 @@ Firebase es el backend administrado del tracking y del panel. PULSO añade un Wo
 - SDK: `@rnmapbox/maps` v10.2.10.
 - Token público vía `@env` en El Burrito.
 - Renderizado: ruta LineString, paraderos como puntos, marcador del bus con
-  heading, radar animado y dark mode opcional.
+  heading, radar animado y dark mode opcional. La apariencia del marcador se
+  elige localmente (véase §5.5.2).
 
 ### Google Sign-In
 
 - SDK: `@react-native-google-signin/google-signin`.
 - Configuración: `webClientId` desde `@env`.
 - Inicializado en `App.tsx` con `offlineAccess:true`.
-- Flujo: `SignInScreen` maneja el login Google; `AvatarPickerScreen` completa
-  el registro con nick de facultad.
+- `SignInScreen` y `SignUpScreen` comparten `signInStudentWithGoogle()`;
+  consulte el [flujo de acceso](#55-autenticación-de-el-burrito).
 
 ### react-native-dotenv
 

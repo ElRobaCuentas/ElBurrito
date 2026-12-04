@@ -9,6 +9,9 @@ import { useDrawerStore } from '../src/store/drawerStore';
 import { useThemeStore } from '../src/store/themeStore';
 
 jest.mock('@react-native-firebase/analytics', () => jest.fn());
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
+);
 jest.mock('@react-native-google-signin/google-signin', () => ({
   GoogleSignin: {},
 }));
@@ -101,9 +104,11 @@ describe('CustomDrawer logout', () => {
     mockUseUserStore.mockReturnValue({
       username: 'Ana',
       avatar: 'ingeniero',
+      faculty: 'ingenieria-industrial',
       uuid: 'uid',
       email: 'ana@example.com',
       setAvatar: jest.fn(),
+      setFaculty: jest.fn(),
       logout: mockLogout,
       nickname: 'ana',
     });
