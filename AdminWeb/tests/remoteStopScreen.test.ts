@@ -13,6 +13,7 @@ const target = {available: true, runId: 'A'.repeat(20), pilotUid: 'pilot'};
 const listeners = new Map();
 let visible = true;
 let channel = null;
+let trips;
 const writes = [];
 window.stopTest = {
   listen(path, cb, denied) {
@@ -25,6 +26,7 @@ window.stopTest = {
   target,
   writes,
   hide() { visible = false; },
+  setTrips(value) { trips = value; },
   advance(ms) { now += ms; },
 };
 window.fetch = async (url, init) => {
@@ -33,7 +35,7 @@ window.fetch = async (url, init) => {
       activeBuses: visible ? ['BUS-01'] : [], invalidBuses: [] }, buses: visible ? [{ busId: 'BUS-01',
         observedState: { classification: 'active-publishing', monitoringActive: true, declaredActive: true, publicationTimestamp: now },
         lastCheck: { evaluatedAt: now, ageMs: 0, staleAfterMs: 180000, freshness: 'recent', sourceStatus: 'ok' },
-        activeIncidents: [], recentIncidents: [] }] : [], activeIncidents: [], recentIncidents: [] });
+        activeIncidents: [], recentIncidents: [] }] : [], activeIncidents: [], recentIncidents: [], trips });
   }
   const path = new URL(url).pathname;
   if (path === '/pilotoStop/BUS-01.json' && init.method === 'GET') return Response.json(channel);
@@ -130,6 +132,27 @@ test('la tarjeta exige confirmar, retiene el resultado al desaparecer e ignora A
   await browser.evaluate('window.stopTest.deny()');
   await shows('Canal privado de Firebase no disponible.');
   await shows('Parada ejecutada por PILOTO · Firebase confirmado.');
+});
+
+test('el historial coexiste con la detención remota y distingue ausencia, null y vacío', async () => {
+  await shows('Historial no disponible'); // API anterior sin trips.
+  await browser.evaluate('window.stopTest.publish({target: window.stopTest.target})');
+  await browser.waitFor(`${button('Detener recorrido')}?.disabled === false`);
+  for (const [value, message] of [
+    [null, 'Historial no disponible'],
+    [[], 'Sin recorridos cerrados registrados'],
+    [[{ id: 'closed-trip', busId: 'BUS-02', startedAt: 1_800_000_000_000, endedAt: 1_800_000_060_000,
+      durationMs: 60_000, incidentCount: 0 }], 'Bus BUS-02'],
+  ] as const) {
+    await browser.evaluate(`window.stopTest.setTrips(${JSON.stringify(value)})`);
+    await click('Actualizar');
+    await browser.waitFor(`${button('Actualizar')}?.disabled === false`);
+    await shows(message);
+    await browser.waitFor(`${button('Detener recorrido')}?.disabled === false`);
+  }
+  const headings = await browser.evaluate<string[]>(`[...document.querySelectorAll('h2')].map(h => h.textContent.trim())`);
+  assert.ok(headings.includes('Incidentes'));
+  assert.ok(headings.indexOf('Historial de recorridos') > headings.indexOf('Incidentes'));
 });
 
 for (const [field, value] of [['runId', 'B'.repeat(20)], ['pilotUid', 'otro-piloto']]) {

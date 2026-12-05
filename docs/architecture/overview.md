@@ -194,14 +194,15 @@ PILOTO → RTDB → Worker de Cloudflare (cron) → D1
                                   API administrativa → CENTRAL
 ```
 
-El Worker comprueba la raíz de ubicaciones cada minuto y persiste la revisión del servicio y el estado e incidentes por placa candidata. CENTRAL consulta `GET /api/pulso` con la sesión administrativa
+El Worker comprueba la raíz de ubicaciones cada minuto y persiste la revisión del servicio, el estado e incidentes por placa candidata y los recorridos cerrados. CENTRAL consulta `GET /api/pulso` con la sesión administrativa
 existente; la API autoriza mediante Firebase y lee D1, sin evaluar ni consultar
 el tracking. El refresco del navegador y el cron son procesos independientes.
 Se conservan modos locales de comprobación manual y programada para desarrollo.
 
 La referencia principal es [pulso.md](pulso.md): funcionamiento, estados e
-incidentes (§3–5), memoria y migraciones (§6), indicadores y datos antiguos (§7),
-operación (§8), evidencia del MVP (§9) y límites (§10). Los contratos RTDB siguen
+incidentes (§3–5), memoria, migraciones e historial de recorridos (§6),
+indicadores, datos antiguos e historial en CENTRAL (§7), operación y recuperación
+puntual (§8), evidencia del MVP (§9) y límites (§10). Los contratos RTDB siguen
 en `firebase-schema.md`; los comandos de desarrollo, pruebas y despliegue, en el
 [README de CENTRAL](../../AdminWeb/README.md#monitor-pulso-local-y-despliegue-remoto).
 

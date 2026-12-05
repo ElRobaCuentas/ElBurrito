@@ -246,7 +246,11 @@ ejecución actual de las suites.
 
 ### Migraciones y publicación en producción
 
-El contrato vigente del Worker requiere las migraciones `0001`–`0004` (incluida `service_checks`); el estado operativo informado está en el [registro de entrega](../docs/engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa).
+El contrato vigente del Worker requiere las migraciones `0001`–`0005` (incluidas
+`service_checks` y `tracking_trips`); el estado operativo informado está en el
+[registro de entrega](../docs/engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa).
+La migración `0005` es aditiva y debe aplicarse antes de publicar el Worker que
+archiva recorridos. Un Worker anterior a `0005` ignora `tracking_trips`.
 Para mantenimiento futuro, revisar primero cuenta, entorno, binding, UUID y
 migraciones pendientes contra `wrangler.jsonc`. Antes de ejecutar los pasos
 aplicables, seguir la [política de publicación y fijación del SHA](../docs/engineering/versioning-and-releases.md#8-central-y-pulso).
@@ -309,6 +313,71 @@ correspondencia de los archivos publicados con `dist/`, rewrite `/pulso`, CORS y
 rechazo de consultas sin autorización. Verificar además con sesión administrativa;
 no registrar tokens ni URLs autenticadas. `/evaluate` debe seguir bloqueado en
 remoto. Las referencias de publicación y compatibilidad de rollback están en
+[PULSO §8](../docs/architecture/pulso.md#8-operación-en-producción).
+
+### Recuperación puntual del recorrido EAP-439
+
+Procedimiento único para el bus `EAP-439`, período iniciado el martes 1/12/2026
+a las 17:02:12 (`America/Lima`). No es un backfill: no se recuperan otros
+recorridos, pruebas ni días anteriores. Requiere `0005` aplicada, el cierre ya
+observado en D1 y el `started_at` original en milisegundos. La secuencia de la
+primera entrega con historial es: aplicar `0005`, ejecutar esta recuperación,
+desplegar el Worker y publicar CENTRAL al final. El Worker limpia
+`observed_trip_started_at` al observar `false`; si no se conservó ese valor, no
+se sustituye por una hora aproximada. El timestamp exacto queda pendiente de
+confirmación y no se ejecuta sin él.
+
+Desde `AdminWeb/monitor/worker`, revisar primero en modo solo lectura:
+
+```powershell
+$env:PULSO_TRIP_SOURCE = '["operative-public","https://burritounmsm-default-rtdb.firebaseio.com","burritounmsm-default-rtdb"]'
+$placa = 'EAP-439'
+$inicio = Read-Host 'started_at original de EAP-439, en ms'
+$sqlFile = Join-Path $env:TEMP 'pulso-trip-reconstruction.sql'
+
+$sql = node scripts/reconstruct-trip.ts preview - $placa $inicio
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo generar la consulta' }
+$sql | Set-Content -LiteralPath $sqlFile -Encoding ascii
+npx wrangler d1 execute pulso-memory-production --env production --remote --file $sqlFile
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'No se pudo ejecutar la vista previa. No continuar.' }
+```
+
+Continuar solo si devuelve **un único candidato** y coinciden la fuente, la placa,
+el inicio, el fin observado y la duración. Guardar `start_check_id` y
+`end_check_id`. Si devuelve cero o más de uno, detenerse: el script no completa
+evidencia faltante. El argumento `-` toma la fuente desde `PULSO_TRIP_SOURCE`
+porque PowerShell 5.1 elimina las comillas del JSON.
+
+Insertar con los dos identificadores revisados y verificar:
+
+```powershell
+$checkInicio = Read-Host 'start_check_id revisado'
+$checkFin = Read-Host 'end_check_id revisado'
+
+$sql = node scripts/reconstruct-trip.ts insert - $placa $inicio $checkInicio $checkFin
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo generar la inserción' }
+$sql | Set-Content -LiteralPath $sqlFile -Encoding ascii
+npx wrangler d1 execute pulso-memory-production --env production --remote --file $sqlFile
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'No se pudo ejecutar la inserción. No continuar.' }
+
+$sql = node scripts/reconstruct-trip.ts verify - $placa $inicio
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo generar la verificación' }
+$sql | Set-Content -LiteralPath $sqlFile -Encoding ascii
+npx wrangler d1 execute pulso-memory-production --env production --remote --file $sqlFile
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'No se pudo ejecutar la verificación.' }
+```
+
+La inserción conserva los `check_id` reales, usa `origin='reconstructed'` y es
+idempotente por `(source_key, bus_id, started_at)`. Si la inserción devuelve cero
+filas, ejecutar `verify`: puede ser una fila ya insertada o una evidencia que ya
+no coincide; no reintentar a ciegas. La verificación debe mostrar el inicio y el
+fin esperados y `origin='reconstructed'`.
+
+Después, desplegar el Worker y confirmar que el cron persiste comprobaciones y
+que `GET /api/pulso` devuelve el recorrido. Publicar CENTRAL al final y verificar
+la tarjeta. Si un rollback pierde un cierre, PULSO no inventa la hora: la fila
+queda sin archivar y se marca `superseded=1` al abrir un período posterior; el
+índice abierto único no bloquea ese nuevo recorrido. Ver
 [PULSO §8](../docs/architecture/pulso.md#8-operación-en-producción).
 
 ### Mantenimiento de la vigilancia

@@ -8,6 +8,7 @@ import { getPlatformProxy } from 'wrangler';
 import worker, { readAndEvaluate } from '../src/index.ts';
 import type { Env } from '../src/index.ts';
 import { MemoryError } from '../src/trackingStore.ts';
+import { reconstructionSql } from '../scripts/reconstruct-trip.ts';
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -47,13 +48,13 @@ async function check(at = NOW, data: unknown = payload(at), overrides: Partial<E
 function unavailable(at: number, overrides: Partial<Env> = {}) {
   return readAndEvaluate(env(overrides), { auth, now: () => at, fetchImpl: async () => { throw new Error('PRIVATE NETWORK ERROR'); } });
 }
-async function rows(table: 'tracking_state' | 'tracking_observations' | 'tracking_incidents' | 'service_checks') {
+async function rows(table: 'tracking_state' | 'tracking_observations' | 'tracking_incidents' | 'service_checks' | 'tracking_trips') {
   const order = table === 'tracking_incidents' ? 'opened_at, incident_id'
-    : table === 'service_checks' ? 'source_key' : 'source_key, bus_id, revision';
+    : table === 'service_checks' ? 'source_key' : table === 'tracking_trips' ? 'started_at' : 'source_key, bus_id, revision';
   return (await db.prepare(`SELECT * FROM ${table} ORDER BY ${order}`).all()).results;
 }
 async function snapshot() { return JSON.stringify([await rows('tracking_state'), await rows('tracking_observations'),
-  await rows('tracking_incidents'), await rows('service_checks')]); }
+  await rows('tracking_incidents'), await rows('service_checks'), await rows('tracking_trips')]); }
 const memoryFailure = (code: string) => (error: unknown) => error instanceof MemoryError && error.code === code && error.message === code;
 
 before(async () => {
@@ -61,13 +62,13 @@ before(async () => {
   await mkdir(parent, { recursive: true });
   scratch = await mkdtemp(path.join(parent, 'pulso-d1-test-'));
   await open();
-  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql']) {
+  for (const name of ['0001_tracking_memory.sql', '0002_tracking_incidents.sql', '0003_tracking_observed_start.sql', '0004_service_checks.sql', '0005_tracking_trips.sql']) {
     const migration = await readFile(new NodeURL(`../migrations/${name}`, import.meta.url), 'utf8');
     await db.batch(migration.split(';').map(sql => sql.trim()).filter(Boolean).map(sql => db.prepare(sql)));
   }
 });
 beforeEach(async () => {
-  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks']
+  await db.batch(['tracking_incidents', 'tracking_observations', 'tracking_state', 'service_checks', 'tracking_trips']
     .map(table => db.prepare(`DELETE FROM ${table}`)));
 });
 after(async () => {
@@ -76,6 +77,90 @@ after(async () => {
 });
 
 describe('memoria real D1 local, con RTDB simulada', () => {
+  it('archiva una sola vez cuando PILOTO publica la detención, no al recibir una orden', async () => {
+    const location = payload(NOW);
+    const start = await check(NOW, location);
+    // Se simula el límite de observación del Worker: la orden y el ACK viven fuera de ubicacion_buses.
+    await check(NOW + 60_000, location);
+    assert.deepEqual((await rows('tracking_trips')).map(row => row.ended_at), [null]);
+
+    const stopped = { ...location, isActive: false };
+    const end = await check(NOW + 120_000, stopped);
+    await check(NOW + 180_000, stopped);
+    assert.deepEqual((await rows('tracking_trips')).map(row => [row.started_at, row.ended_at, row.start_check_id, row.end_check_id]),
+      [[NOW, NOW + 120_000, start.memory?.checkId, end.memory?.checkId]]);
+  });
+
+  it('archiva un único recorrido tras cortes, reinicio y poda, con los extremos guardados', async () => {
+    const opened = await check();
+    await unavailable(NOW + 60_000);
+    await check(NOW + 120_000, null);
+    assert.equal((await rows('tracking_trips'))[0].ended_at, null);
+    await proxy.dispose();
+    await open();
+    const endedAt = NOW + 8 * DAY;
+    const closed = await check(endedAt, { isActive: false });
+    const trips = await rows('tracking_trips');
+    assert.equal(trips.length, 1);
+    assert.equal(Number(trips[0].ended_at) - Number(trips[0].started_at), 8 * DAY);
+    assert.equal(trips[0].start_check_id, opened.memory?.checkId);
+    assert.equal(trips[0].end_check_id, closed.memory?.checkId);
+    assert.equal((await rows('tracking_observations')).length, 1);
+  });
+
+  it('adopta un inicio previo aunque el primer chequeo nuevo ya observe el cierre', async () => {
+    await check();
+    await db.prepare('DELETE FROM tracking_trips').run();
+    await check(NOW + 60_000, { isActive: false });
+    const [trip] = await rows('tracking_trips');
+    assert.equal(trip.started_at, NOW);
+    assert.equal(trip.ended_at, NOW + 60_000);
+    assert.equal(trip.start_check_id, null);
+  });
+
+  it('no usa el cierre de otro período para completar una fila pendiente tras rollback', async () => {
+    await check();
+    await db.prepare('UPDATE tracking_state SET observed_trip_started_at = NULL, monitoring_active = 0').run();
+    await check(NOW + 60_000);
+    await check(NOW + 120_000, { isActive: false });
+    const [old, current] = await rows('tracking_trips');
+    assert.equal(old.ended_at, null);
+    assert.equal(old.superseded, 1);
+    assert.equal(current.ended_at, NOW + 120_000);
+  });
+
+  it('revierte el batch completo cuando falla la escritura del recorrido', async () => {
+    const before = await snapshot();
+    await db.prepare("CREATE TRIGGER reject_trip BEFORE INSERT ON tracking_trips BEGIN SELECT RAISE(ABORT, 'reject'); END").run();
+    try {
+      await assert.rejects(check(NOW, payload(NOW - 240_000)), memoryFailure('memory-write-failed'));
+      assert.equal(await snapshot(), before);
+    } finally { await db.prepare('DROP TRIGGER reject_trip').run(); }
+  });
+
+  it('reconstruye solo el candidato revisado, con el primer cierre válido y sin duplicados', async () => {
+    const start = await check();
+    await unavailable(NOW + 60_000);
+    const end = await check(NOW + 120_000, { isActive: false });
+    await check(NOW + 180_000);
+    await check(NOW + 240_000, { isActive: false });
+    await db.prepare('DELETE FROM tracking_trips').run();
+    const key = ['["local-authenticated","http://127.0.0.1:9000","demo-pulso-memory"]', 'MEMORY-TEST', String(NOW)];
+    const query = async (...args: string[]) => (await db.prepare(reconstructionSql(args)).all()).results;
+    const [candidate] = await query('preview', ...key);
+    const startId = start.memory!.checkId;
+    const endId = end.memory!.checkId;
+    assert.equal(candidate.start_check_id, startId);
+    assert.equal(candidate.end_check_id, endId);
+    assert.equal(candidate.duration_ms, 120_000);
+    assert.deepEqual(await query('insert', ...key, startId, 'otro-cierre'), []);
+    assert.equal((await query('insert', ...key, startId, endId)).length, 1);
+    assert.deepEqual(await query('insert', ...key, startId, endId), []);
+    assert.equal((await query('verify', ...key))[0].origin, 'reconstructed');
+    await db.prepare('DELETE FROM tracking_observations WHERE revision = 2').run();
+    assert.deepEqual(await query('preview', ...key), []);
+    assert.equal((await rows('tracking_trips')).length, 1);
+  });
   it('la primera evaluación guarda snapshot e historial sin secretos ni coordenadas históricas', async () => {
     const result = await check(NOW, { ...payload(NOW), privateToken: 'PRIVATE_TEST_TOKEN' });
     assert.equal(result.continuity, 'persisted');
@@ -253,6 +338,7 @@ describe('memoria real D1 local, con RTDB simulada', () => {
     assert.equal((await rows('tracking_state'))[0].revision, 1);
     assert.equal((await rows('tracking_state'))[0].observed_trip_started_at, NOW);
     assert.equal((await rows('tracking_observations')).length, 1);
+    assert.equal((await rows('tracking_trips')).length, 1);
   });
 
   it('una evaluación lenta no sobrescribe una comprobación más nueva', async () => {
@@ -617,6 +703,22 @@ describe('memoria real D1 local, con RTDB simulada', () => {
       // La escritura anterior por columnas explícitas sigue funcionando tras la migración.
       await legacyDb.prepare('UPDATE tracking_state SET evaluated_at = evaluated_at + 1 WHERE bus_id = ?').bind('ACTIVE').run();
       assert.equal((await legacyDb.prepare("SELECT observed_trip_started_at FROM tracking_state WHERE bus_id = 'ACTIVE'").first())?.observed_trip_started_at, null);
+
+      const serviceMigration = await readFile(new NodeURL('../migrations/0004_service_checks.sql', import.meta.url), 'utf8');
+      await legacyDb.prepare(serviceMigration).run();
+      await legacyDb.prepare("INSERT INTO service_checks VALUES ('legacy', ?, 'ok', '[\"ACTIVE\"]', '[]')").bind(NOW).run();
+      await legacyDb.prepare(`INSERT INTO tracking_incidents
+        (incident_id, source_key, bus_id, kind, opened_at, updated_at, check_count, last_check_id)
+        VALUES ('incident', 'legacy', 'ACTIVE', 'tracking-interrupted', ?, ?, 1, 'ACTIVE-latest')`).bind(NOW, NOW).run();
+      const existingTables = ['tracking_state ORDER BY bus_id', 'tracking_observations ORDER BY check_id',
+        'tracking_incidents ORDER BY incident_id', 'service_checks ORDER BY source_key'];
+      const readExisting = async () => Promise.all(existingTables.map(async table =>
+        (await legacyDb.prepare(`SELECT * FROM ${table}`).all()).results));
+      const beforeTrips = await readExisting();
+      const tripMigration = await readFile(new NodeURL('../migrations/0005_tracking_trips.sql', import.meta.url), 'utf8');
+      await legacyDb.batch(tripMigration.split(';').map(sql => sql.trim()).filter(Boolean).map(sql => legacyDb.prepare(sql)));
+      assert.deepEqual(await readExisting(), beforeTrips);
+      assert.deepEqual((await legacyDb.prepare('SELECT * FROM tracking_trips').all()).results, []);
     } finally {
       await legacy.dispose();
     }

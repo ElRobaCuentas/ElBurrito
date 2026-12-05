@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { getPulso, parsePulsoData, PulsoQueryError } from '../src/features/pulso/services/pulso_service.ts';
 import { checkAge, formatDuration, formatMoment, servicePresentation, observedTripDetails, stateLabels, tripLabels } from '../src/features/pulso/pulsoPresentation.ts';
 import { readPulsoApiUrl } from '../src/shared/config/env.ts';
+import { tripDurationClass, tripHistory } from '../src/features/pulso/pulsoPresentation.ts';
 
 const empty = { service: null, buses: [], activeIncidents: [], recentIncidents: [] };
 const bus = {
@@ -16,6 +17,22 @@ const withStart = (start: unknown) => ({ ...observed, buses: [{ ...bus,
   observedState: { ...bus.observedState, observedTripStartedAt: start } }] });
 const fetchOf = (status: number, body: unknown) => (async () => Response.json(body, { status })) as typeof fetch;
 const signal = () => new AbortController().signal;
+
+it('distingue historial vacío e inaccesible y valida duración e identidad', () => {
+  assert.deepEqual(parsePulsoData({ ...empty, trips: [] }).trips, []);
+  for (const trips of [null, [{ id: 'malformed' }]]) assert.equal(parsePulsoData({ ...empty, trips }).trips, null);
+  assert.equal(parsePulsoData(empty).trips, undefined);
+});
+
+it('clasifica en los límites y suma el recorrido completo al día de inicio en Lima', () => {
+  assert.deepEqual([299_999, 300_000, 3_599_999, 3_600_000, 21_599_999, 21_600_000].map(tripDurationClass),
+    ['Muy corto', 'Corta duración', 'Corta duración', 'Parcial', 'Parcial', 'Prolongado']);
+  const startedAt = Date.parse('2026-12-02T04:59:00Z');
+  const trip = { id: 'trip', busId: 'TEST', startedAt, endedAt: startedAt + 300_000, durationMs: 300_000, incidentCount: 0 };
+  assert.deepEqual(tripHistory([trip], '2026-12-01', '2026-12-01', 'Corta duración').days,
+    [{ date: '2026-12-01', count: 1, durationMs: 300_000 }]);
+  assert.deepEqual(tripHistory([trip], '2026-12-02', '', '').records, []);
+});
 describe('cliente PULSO: contrato, sesión y consulta exclusiva de lectura', () => {
   it('consulta el origen HTTPS configurado con el mismo Bearer, sin cookies ni redirects', async () => {
     await getPulso(async () => 'session-token', signal(), (async (url, options) => {

@@ -13,6 +13,10 @@ GPS de PILOTO ni una herramienta de diagnóstico integral del teléfono.
 
 **Estado vigente:** monitor por servicio, publicado y validado en producción según el responsable (ver [estado de entrega](../engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa)). La validación del modelo anterior sobre `AHK-459`, vehículo de prueba ya retirado, queda en §8–9 como evidencia histórica. Esto no acredita el cierre del MVP general.
 
+El historial de recorridos (ADR-033) está implementado y validado localmente;
+su migración `0005`, el Worker que lo escribe y la tarjeta de CENTRAL no están
+publicados. §6–8 describen ese comportamiento y distinguen lo pendiente.
+
 Esta es la referencia de funcionamiento, alcance y validación. La integración
 general vive en [ARCHITECTURE §3.2](overview.md#32-pulso-monitor-de-seguimiento),
 los procedimientos técnicos en el [README de CENTRAL](../../AdminWeb/README.md#monitor-pulso-local-y-despliegue-remoto)
@@ -22,8 +26,10 @@ y la planificación posterior en [ROADMAP](../planning/roadmap.md#21-evolución-
 
 - Lee una vez por ciclo la raíz `/ubicacion_buses` de Firebase RTDB. Evalúa placas declaradas activas, bajo vigilancia previa o con incidentes abiertos; no usa `BUS_ID` ni consulta `/busOperativo`.
 - Observa declaración de actividad, antigüedad de publicación y accesibilidad de
-  la fuente; conserva estado, comprobaciones e incidentes en Cloudflare D1.
-- Expone los registros mediante una API administrativa y la pantalla `/pulso`.
+  la fuente; conserva estado, comprobaciones, incidentes y recorridos cerrados en
+  Cloudflare D1.
+- Expone los registros y el historial de recorridos mediante una API
+  administrativa y la pantalla `/pulso`.
 - Detecta síntomas: una publicación antigua o una lectura fallida. No demuestra
   por sí solo si la causa es red, GPS, batería, Android o un error de aplicación.
 
@@ -49,7 +55,7 @@ autenticada no identifica necesariamente al conductor físico del momento.
 | Interrupción | Con actividad declarada y publicación de más de tres minutos, abre un incidente de seguimiento interrumpido. No fecha la caída retrospectivamente. |
 | Problema persistente | Actualiza el mismo incidente abierto; no crea uno por cada minuto. |
 | Recuperación | La primera publicación reciente inicia confirmación; una segunda válida y con timestamp mayor confirma y cierra el incidente. |
-| Detención normal | Al observar `isActive:false`, desactiva la vigilancia del recorrido, limpia su inicio y cierra seguimiento interrumpido por inactividad, sin inventar recuperación. |
+| Detención normal | Al observar `isActive:false`, desactiva la vigilancia del recorrido, archiva como cerrado el período con inicio observado (si existe), limpia su inicio y cierra seguimiento interrumpido por inactividad, sin inventar recuperación. |
 | Fuera del recorrido | El cron registra el resultado del servicio aun sin placas candidatas. Un bus inactivo sin pendientes no se vuelve a evaluar hasta ser candidato. |
 
 Ausencia de nodo, declaración inválida o fuente inaccesible no equivalen a
@@ -63,6 +69,12 @@ acceso a Firebase y reinicios del Worker con la misma memoria compatible. Un
 relevo sin `false` observado mantiene el mismo período. No existen horarios de
 jornada ni identificación inequívoca de cada recorrido en este MVP.
 
+El Worker archiva el cierre solo al observar un `isActive:false` válido para un
+período con inicio conocido, tanto si la detención fue manual como remota. Ni
+la orden ni su ACK cierran el historial. CENTRAL puede conservar la tarjeta de
+detención remota para mostrar el resultado después de observar la inactividad.
+La identidad del registro sigue siendo la del período observado.
+
 ## 4. Arquitectura técnica
 
 ```text
@@ -75,7 +87,8 @@ Son dos procesos independientes, aunque el cron y la API pertenecen al mismo
 Worker:
 
 1. **Vigilancia:** el cron carga la memoria anterior, lee RTDB, adapta los campos,
-   ejecuta el evaluador puro y persiste estado, observación e incidentes.
+   ejecuta el evaluador puro y persiste estado, observación, incidentes y el
+   recorrido cerrado.
 2. **Consulta:** CENTRAL envía su ID token de Firebase Authentication a
    `GET /api/pulso`. El Worker autoriza mediante Firebase y lee únicamente D1
    para devolver los registros. No ejecuta una evaluación ni consulta el tracking.
@@ -95,8 +108,10 @@ fallos sanitizados; no intenta destinos alternativos ni registra el payload crud
 | Lectura HTTP y adaptación de los seis campos | `monitor/worker/src/firebaseRtdb.ts`, `toTrackingObservation.ts` |
 | Ciclo automático y validación de configuración | `monitor/worker/src/index.ts`, `executionConfig.ts` |
 | Memoria e incidentes transaccionales | `monitor/worker/src/trackingStore.ts`, `trackingIncidents.ts` |
+| Apertura y cierre del historial de recorridos | `monitor/worker/src/trackingTrips.ts` |
 | API y autorización administrativa | `monitor/worker/src/pulsoRead.ts`, `adminAuthorization.ts` |
 | Consulta, presentación y reloj visual | `src/features/pulso/services/pulso_service.ts`, `pulsoPresentation.ts`, `screen/PulsoScreen.tsx` |
+| Historial de recorridos en CENTRAL | `src/features/pulso/screen/TripHistoryPanel.tsx` |
 
 En remoto, la API exige HTTPS, `GET` sin query y, cuando se envía `Origin`, el
 origen exacto de CENTRAL. El preflight autorizado acepta `GET` + `Authorization`
@@ -106,11 +121,18 @@ no disponible. No expone coordenadas, perfiles, SQL ni credenciales.
 `/evaluate` es exclusivamente local, limitado a loopback y cabecera
 `X-Pulso-Local: 1`; no es una forma de forzar comprobaciones en producción.
 
-La API devuelve `service` (última revisión agregada o `null`), `buses` (cada placa con `observedState`, `lastCheck` e incidentes) y `activeIncidents`/`recentIncidents` agregados. Un mismo batch de `SELECT` lee la revisión, los estados, las observaciones enlazadas por `last_check_id` y los incidentes. Los códigos de error
+La API devuelve `service` (última revisión agregada o `null`), `buses` (cada placa con `observedState`, `lastCheck` e incidentes), `activeIncidents`/`recentIncidents` agregados y `trips` con hasta los últimos 200 recorridos cerrados. Un mismo batch de `SELECT` lee la revisión, los estados, las observaciones enlazadas por `last_check_id` y los incidentes; el historial usa una consulta posterior. Cada recorrido de `trips` expone `id`, `busId`, `startedAt`, `endedAt`, `durationMs` e `incidentCount`, ordenado por `endedAt` descendente. `incidentCount` cuenta incidentes cuyo intervalo se solapa con el recorrido. Los códigos de error
 principales son `authentication-required`/`invalid-token` (401), `access-denied`
 (403) y `authorization-not-configured`/`authorization-unavailable`/
 `read-not-configured`/`read-failed` (503). No confundir autorización inaccesible
 con un incidente persistido de acceso a la fuente del tracking.
+
+`trips: null` indica que solo la consulta del historial falló; la respuesta
+conserva `service`, `buses` e incidentes y el Worker registra
+`pulso-trip-history-unavailable`. El cliente también lo muestra como no
+disponible si el arreglo no cumple el contrato. `trips: []` indica una consulta
+correcta sin recorridos cerrados. Un historial vacío no oculta ni invalida el
+estado actual.
 
 ## 5. Estados e incidentes
 
@@ -166,6 +188,7 @@ prueba de que la detención haya fallado.
 | `tracking_state` | Snapshot por fuente y bus: revisión, última comprobación, clasificación, configuración, memoria del evaluador, vigilancia e inicio observado. Conserva las últimas coordenadas necesarias para comparar, no un trayecto histórico. |
 | `tracking_observations` | Resumen sanitizado de cada comprobación aceptada, declaración, timestamp de publicación y resultado. No almacena un historial de coordenadas precisas. Se podan filas de más de siete días al guardar nuevas comprobaciones, preservando la observación actual. |
 | `tracking_incidents` | Identidad, tipo, apertura, última observación, contador, cierre, motivo y duración observada. Sin poda automática implementada. |
+| `tracking_trips` | Historial permanente por fuente y bus: `started_at`, `ended_at` y los `check_id` observados. `origin` distingue `observed` de `reconstructed`. Una fila abierta por bus; las filas sin cierre que un rollback deja atrás se marcan `superseded=1`. No se poda. |
 | `service_checks` | Última revisión de cada fuente: `evaluated_at`, estado `ok`/`unavailable`/`invalid` y placas activas e inválidas. Se guarda aparte del batch por bus, incluso sin candidatos. |
 
 La clave combina modo/origen/namespace de la fuente y bus. La memoria conserva
@@ -175,9 +198,11 @@ o incompatible falla explícitamente, sin reiniciarse ni consultar la fuente com
 si no existiera estado previo.
 
 El estado anterior se carga antes del HTTP. El batch D1 escribe snapshot,
-historial, poda e incidentes con control de concurrencia (`revision` y
-`last_check_id`); una comprobación perdedora no debe sobrescribir otra aceptada
-ni producir actualizaciones parciales (`memory-conflict`).
+historial, poda, incidentes y el historial de recorridos con control de
+concurrencia (`revision` y `last_check_id`); una comprobación perdedora no debe
+sobrescribir otra aceptada ni producir actualizaciones parciales
+(`memory-conflict`). Las sentencias del recorrido también exigen el token CAS y
+se revierten con el resto del batch si falla una escritura.
 
 | Migración en `monitor/worker/migrations/` | Cambio |
 |----------------------------------------|--------|
@@ -185,6 +210,7 @@ ni producir actualizaciones parciales (`memory-conflict`).
 | `0002_tracking_incidents.sql` | Agrega vigilancia conservando la última declaración conocida y crea incidentes e índice único parcial; no fabrica incidentes históricos. |
 | `0003_tracking_observed_start.sql` | Agrega `observed_trip_started_at` nullable, entero positivo y no posterior a `evaluated_at`; no reconstruye inicios anteriores. |
 | `0004_service_checks.sql` | Agrega la revisión agregada por fuente, sin placa sintética. |
+| `0005_tracking_trips.sql` | Crea el historial de recorridos, la clave única por fuente/bus/inicio y el índice único parcial de recorrido abierto. No fabrica recorridos históricos. |
 
 El inicio se guarda fuera de `prior_state_json`, sin cambiar el evaluador ni su
 versión de memoria. Se asigna a `evaluated_at` al iniciar un período observado,
@@ -192,10 +218,25 @@ se conserva mientras la vigilancia siga activa y se limpia al observar `false`.
 Un período ya activo sin inicio confiable sigue con `null` hasta que termine;
 no se fecha desde una migración o un despliegue.
 
-La API lo expone por placa como `buses[].observedState.observedTripStartedAt`. La duración del
-recorrido se calcula en CENTRAL, en minutos enteros u horas y minutos. No hay
-contador persistente por segundo, tabla de recorridos ni duración final de cada
-recorrido archivada por esta mejora.
+La API expone el inicio del período activo por placa como
+`buses[].observedState.observedTripStartedAt`. Al observar `false` con un inicio
+previo, el mismo batch archiva el recorrido cerrado en `tracking_trips` y el
+snapshot queda sin inicio activo. La duración se deriva de `ended_at - started_at` en
+CENTRAL, en minutos enteros u horas y minutos. La tabla conserva solo los
+extremos observados, no un trayecto GPS ni una duración medida por segundo. Se
+conserva indefinidamente y la poda de `tracking_observations` no la afecta. Un
+cierre de un período que ya estaba activo sin comprobación inicial conocida
+puede quedar con `start_check_id` nulo; `origin='reconstructed'` exige ambos
+identificadores.
+
+Un índice único parcial garantiza como máximo una fila abierta
+(`ended_at IS NULL AND superseded = 0`) por fuente y bus. Antes de insertar un
+período nuevo, el mismo batch marca `superseded=1` cualquier fila abierta con
+otro `started_at`. Por eso una fila que quedó sin cierre tras un rollback no
+impide archivar recorridos futuros: deja de contar como abierta al abrir el
+siguiente período. Si el nuevo período coincidiera exactamente con el
+`started_at` pendiente, la clave única los trata como el mismo registro y no se
+crea una segunda fila abierta.
 
 ## 7. Interfaz de CENTRAL
 
@@ -267,6 +308,33 @@ número de incidentes activos en una insignia.
 Sin incidentes guardados, el historial lo dice explícitamente y aclara que las
 revisiones del servicio sí están guardadas.
 
+### Historial de recorridos
+
+La tarjeta «Historial de recorridos» aparece debajo de Incidentes y lista hasta
+los últimos 200 recorridos cerrados, del fin más reciente al más antiguo. El
+recorrido activo no se duplica aquí: permanece en su tarjeta de estado hasta que
+PULSO observe el cierre.
+
+- **Filtros:** `Desde` y `Hasta` comparan la fecha de inicio en `America/Lima`
+  (inclusive); `Clasificación` acepta `Todas` o una etiqueta. `Limpiar filtros`
+  restablece los tres. Si `Hasta` es anterior a `Desde`, se avisa y no se lista.
+- **Clasificación por duración observada:** `Muy corto` (<5 min), `Corta
+  duración` (5 min–<1 h), `Parcial` (1 h–<6 h) y `Prolongado` (≥6 h). Es una
+  etiqueta de interfaz; no modifica el estado ni el archivo.
+- **Tiempo acumulado por día:** suma las duraciones de los recorridos filtrados
+  y las atribuye al día de inicio en Lima. Un recorrido que cruza medianoche se
+  imputa completo al día en que empezó.
+- **Cada recorrido:** placa, clasificación, fecha de inicio, inicio y fin
+  observados, duración e incidentes asociados por solapamiento temporal. Las
+  horas se muestran en `America/Lima`.
+- La nota al pie aclara que la duración se basa en los extremos observados e
+  incluye interrupciones.
+
+Estados: con `trips: null`, la tarjeta muestra «Historial no disponible. Vuelve a
+intentar con Actualizar.» y no invalida el resto de la pantalla. Un arreglo vacío
+muestra «Sin recorridos cerrados registrados»; con filas pero sin coincidencias,
+«Sin coincidencias». Ocultar la tarjeta o filtrar no altera D1.
+
 ### Actualización, antigüedad y errores
 
 **Dos ciclos independientes:** el Worker comprueba cada minuto; CENTRAL consulta
@@ -337,6 +405,45 @@ envejecerá. No se limpia D1 ni se simula DETENER. El procedimiento de cambio,
 publicación y verificación pertenece al
 [README de mantenimiento](../../AdminWeb/README.md#mantenimiento-de-la-vigilancia).
 
+### Historial de recorridos: publicación y recuperación puntual
+
+La migración `0005` es aditiva y debe aplicarse antes de publicar el Worker que
+escribe `tracking_trips`. Un Worker anterior a `0005` ignora esa tabla; por eso
+la migración puede aplicarse con la versión vigente todavía activa, sin perder
+estado ni observaciones. La publicación del Worker va antes que la de CENTRAL.
+La decisión y sus alternativas están en [ADR-033](../adr/adr-033.md).
+
+Orden para la primera entrega con historial:
+
+1. Aplicar `0005` en `pulso-memory-production` y verificar integridad.
+2. Ejecutar, si está autorizada, la recuperación puntual del recorrido ya
+   cerrado. La inserción es compatible con el Worker anterior porque solo agrega
+   una fila cerrada.
+3. Desplegar el Worker y confirmar que el cron persiste comprobaciones nuevas y
+   que `GET /api/pulso` devuelve el recorrido.
+4. Publicar CENTRAL y verificar la tarjeta «Historial de recorridos».
+
+La recuperación es una excepción única, no un backfill. El procedimiento
+detallado, con sus comandos, vive en el
+[README de CENTRAL](../../AdminWeb/README.md#recuperación-puntual-del-recorrido-eap-439).
+Reglas:
+
+- Solo el recorrido del bus `EAP-439` iniciado el martes 1/12/2026 a las
+  17:02:12 (`America/Lima`). El timestamp exacto en milisegundos se proporciona
+  antes de ejecutar.
+- El script `monitor/worker/scripts/reconstruct-trip.ts` solo genera SQL; no
+  abre D1 ni ejecuta Wrangler. Exige un único candidato con observación inicial
+  `ok`/activa, límites observados y observaciones contiguas.
+- La inserción usa `origin='reconstructed'`, conserva los `check_id` reales y es
+  idempotente por `(source_key, bus_id, started_at)`. Si la evidencia es
+  insuficiente o ambigua, no inserta.
+- No se recuperan otros recorridos, pruebas ni días anteriores.
+
+Un rollback que pierda el cierre deja la fila sin `ended_at`; no se le inventa
+una hora. Al abrir un período posterior, el batch la marca `superseded=1` y el
+índice abierto único no bloquea el nuevo recorrido. Esa fila no aparece en el
+historial de cerrados.
+
 ### Evidencia histórica de publicación (modelo anterior)
 
 La integración administrativa inicial del 15/11/2026 mostró correctamente
@@ -360,7 +467,10 @@ preflight 204 con CORS exacto, rechazo de origen ajeno/métodos no permitidos y
 Estas son referencias históricas, no una consulta remota actual. Un rollback
 requiere revisar compatibilidad: el Worker anterior a `0003` no mantiene el
 inicio observado; no se debe asumir que la fecha seguirá siendo confiable tras
-alternar versiones. No se elimina la columna ni el historial para revertir UI.
+alternar versiones. Un Worker anterior a `0005` no archiva recorridos; al volver
+a `0005`, una fila abierta con otro inicio se marca `superseded=1` y el nuevo
+período se archiva con normalidad, sin completar el cierre perdido. No se
+elimina la columna ni el historial para revertir UI.
 
 ## 9. Validación operativa del MVP
 
@@ -430,8 +540,19 @@ horas ni una medición independiente del intervalo exacto de refresco en producc
 - La lectura de la raíz tiene un límite de 16 KiB; si se supera, se registra como fuente inaccesible, no como lista vacía.
 - Sin observar un `false` entre períodos puede unir recorridos diferentes.
   El inicio observado no es necesariamente el instante exacto de INICIAR.
-- La duración observada incluye cortes de conexión y no se conserva como un
-  registro final de recorrido cuando se limpia el inicio.
+- La duración observada incluye cortes de conexión. El historial conserva los
+  extremos observados, no un trayecto GPS ni una medición exacta de INICIAR y
+  DETENER.
+- El historial solo contiene recorridos cerrados; el período activo sigue en su
+  tarjeta. Un período sin inicio confiable no se archiva y un `false` no
+  observado puede unir recorridos.
+- La API devuelve como máximo los 200 recorridos cerrados más recientes; el
+  resto permanece en D1 sin paginación en la interfaz.
+- Los incidentes se asocian por solapamiento temporal. No se calcula
+  disponibilidad, porcentaje de servicio ni duración sin interrupciones.
+- Una reconstrucción puntual no es un backfill: exige un único candidato
+  verificable y no completa evidencia faltante. Un cierre perdido por rollback
+  queda sin archivar y fuera del historial.
 - `false` permite reconocer inactividad, pero no aporta la evidencia independiente
   necesaria para clasificar finalización confirmada.
 - Fuente accesible no significa publicación reciente; una consulta exitosa de
@@ -446,7 +567,9 @@ La detención remota agrega sus propios límites de presencia y confirmación; v
 
 No están conectadas la identidad inequívoca de recorrido/fix ni evidencia
 independiente de detención; tampoco hay supervisión externa del monitor,
-diagnóstico integral de aplicaciones ni notificaciones externas. Telegram y Healthchecks no están implementados; permanecen como posibilidades futuras. La detección de varias placas en el snapshot no es gestión de flota ni autoriza recorridos adicionales.
+diagnóstico integral de aplicaciones ni notificaciones externas. La
+disponibilidad porcentual, la exportación y la edición del historial no están
+implementadas. Telegram y Healthchecks no están implementados; permanecen como posibilidades futuras. La detección de varias placas en el snapshot no es gestión de flota ni autoriza recorridos adicionales.
 
 Más telemetría podría separar mejor publicación y medición; supervisión externa
 podría cubrir el fallo del monitor. Ambas requieren diseño, alcance y validación

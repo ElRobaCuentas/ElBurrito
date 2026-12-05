@@ -35,6 +35,28 @@ function groupIncidents(rows: Record<string, unknown>[]) {
   return grouped;
 }
 
+async function readTrips(db: D1Database, sourceKey: string) {
+  try {
+    const result = await db.prepare(`SELECT t.trip_id, t.bus_id, t.started_at, t.ended_at,
+      (SELECT COUNT(*) FROM tracking_incidents i WHERE i.source_key = t.source_key AND i.bus_id = t.bus_id
+        AND i.opened_at < t.ended_at
+        AND MIN(COALESCE(i.closed_at, t.ended_at), t.ended_at) > MAX(i.opened_at, t.started_at)) AS incident_count
+      FROM tracking_trips t WHERE t.source_key = ? AND t.ended_at IS NOT NULL
+      ORDER BY t.ended_at DESC, t.trip_id DESC LIMIT 200`).bind(sourceKey).all<Record<string, unknown>>();
+    if (!result.success) throw new Error();
+    return result.results.map(row => {
+      if (typeof row.trip_id !== 'string' || !row.trip_id || typeof row.bus_id !== 'string' ||
+        !BUS_ID_PATTERN.test(row.bus_id) || !timestamp(row.started_at) || !timestamp(row.ended_at) ||
+        row.ended_at < row.started_at || !Number.isSafeInteger(row.incident_count) || Number(row.incident_count) < 0) throw new Error();
+      return { id: row.trip_id, busId: row.bus_id, startedAt: row.started_at, endedAt: row.ended_at,
+        durationMs: row.ended_at - row.started_at, incidentCount: Number(row.incident_count) };
+    });
+  } catch {
+    console.warn('pulso-trip-history-unavailable');
+    return null;
+  }
+}
+
 async function readPersisted(env: PulsoReadEnv, now: number) {
   const target = { mode: getRtdbMode(env.RTDB_MODE), origin: env.RTDB_ORIGIN ?? '',
     namespace: env.RTDB_NAMESPACE ?? '' };
@@ -112,7 +134,7 @@ async function readPersisted(env: PulsoReadEnv, now: number) {
       .sort((a, b) => b.openedAt - a.openedAt || b.id.localeCompare(a.id)).slice(0, 20);
     return {
       service: service ? { ...service, ageMs: Math.max(0, now - service.evaluatedAt), staleAfterMs } : null,
-      buses, activeIncidents, recentIncidents,
+      buses, activeIncidents, recentIncidents, trips: await readTrips(db, sourceKey),
     };
   } catch { throw new PulsoApiError('read-failed', 503); }
 }

@@ -267,8 +267,9 @@ pertenecen al README de cada aplicación; esta tabla es el mapa de arquitectura.
 | `src/features/admin/screen/MonthlyScheduleScreen.tsx` | Programación mensual y selección de perfiles activos |
 | `src/features/admin/screen/AdminsScreen.tsx` | Gestión de administradores |
 | `src/features/pulso/services/pulso_service.ts` | Cliente de `GET /api/pulso` con el token de sesión y validación del contrato |
-| `src/features/pulso/pulsoPresentation.ts` | Etiquetas y formato es-PE de la pantalla PULSO |
-| `src/features/pulso/screen/PulsoScreen.tsx` | Vista `/pulso`: estados diferenciados y refresco automático cada 60 s con Actualizar manual |
+| `src/features/pulso/pulsoPresentation.ts` | Etiquetas, formato es-PE, clasificación por duración y totales diarios del historial |
+| `src/features/pulso/screen/PulsoScreen.tsx` | Vista `/pulso`: estados diferenciados, historial de recorridos y refresco automático cada 60 s con Actualizar manual |
+| `src/features/pulso/screen/TripHistoryPanel.tsx` | Tarjeta «Historial de recorridos»: filtros, resumen diario y estados vacío/no disponible |
 | `src/features/pulso/services/remoteStop.ts` | Contrato de `/pilotoStop`, envío REST de la orden y validación del ACK |
 | `src/features/pulso/screen/RemoteStopControl.tsx` | Botón, diálogo y estados de la detención remota |
 | `src/shared/config/env.ts` | Validación de `VITE_FIREBASE_*` y del origen HTTPS opcional de PULSO (`VITE_PULSO_API_ORIGIN`) |
@@ -303,7 +304,7 @@ pertenecen al README de cada aplicación; esta tabla es el mapa de arquitectura.
 
 ## 7. Servicios Externos
 
-Firebase es el backend administrado del tracking y del panel. PULSO añade un Worker de lectura administrativa y D1; no interviene en la publicación ni en el listener del mapa.
+Firebase es el backend administrado del tracking y del panel. PULSO añade un Worker de lectura administrativa y D1 para memoria, incidentes e historial de recorridos; no interviene en la publicación ni en el listener del mapa.
 
 ### Firebase
 
