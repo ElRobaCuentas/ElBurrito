@@ -145,16 +145,17 @@ describe('Central → proxy Vite → Worker real → misma D1 local', { timeout:
     await evaluate({ isActive: true, timestamp: Date.now() });
     const before = await snapshot();
     await click('Actualizar');
+    await click('Incidentes históricos');
     await browser.waitFor(includes('Sin incidentes registrados'));
     await browser.waitFor(includes('Sin incidentes activos'));
     assert.ok(await browser.evaluate(includes('Seguimiento funcionando')));
     assert.ok(await browser.evaluate(includes('Inicio observado')));
     assert.ok(await browser.evaluate(includes('Tiempo de recorrido')));
-    assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-screen h2")].map(h => h.textContent)'),
-      ['Estado de PULSO', 'Estado del recorrido · SCREEN-INTEGRATION', 'Incidentes', 'Historial de recorridos']);
+    assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-screen h2")].filter(h => h.getClientRects().length).map(h => h.textContent)'),
+      ['Estado del recorrido SCREEN-INTEGRATION', 'Estado de PULSO', 'Incidentes', 'Historial de incidentes']);
     const start = (await db.prepare('SELECT observed_trip_started_at FROM tracking_state').first())?.observed_trip_started_at;
     assert.ok(typeof start === 'number');
-    assert.equal(await browser.evaluate(`document.querySelector('.pulso-summary .card:nth-child(2)').innerText.includes(new Intl.DateTimeFormat('es-PE', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Lima' }).format(${start}))`), true);
+    assert.equal(await browser.evaluate(`document.querySelector('.pulso-command').innerText.includes(new Intl.DateTimeFormat('es-PE', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Lima' }).format(${start}))`), true);
     assert.equal(await snapshot(), before);
   });
   it('muestra abiertos y cerrados; mantiene los últimos 20 y no escribe ni evalúa al actualizar', async () => {
@@ -165,8 +166,8 @@ describe('Central → proxy Vite → Worker real → misma D1 local', { timeout:
     const before = await snapshot();
     await click('Actualizar');
     await browser.waitFor(includes('Seguimiento interrumpido'));
-    const sizes = await browser.evaluate(`[...document.querySelectorAll('.pulso-incident-panel section')]
-      .map(c => c.querySelectorAll('li').length)`);
+    const sizes = await browser.evaluate(`[document.querySelectorAll('.pulso-incident-panel li').length,
+      document.querySelectorAll('#pulso-incident-history tbody tr').length]`);
     assert.deepEqual(sizes, [1, 20]);
     assert.ok(await browser.evaluate(includes('Abierto')));
     assert.ok(await browser.evaluate(includes('Cerrado')));
@@ -196,6 +197,13 @@ describe('Central → proxy Vite → Worker real → misma D1 local', { timeout:
       if (width === 390) await browser.waitFor('document.querySelector(".sidebar").getBoundingClientRect().right <= 0');
       assert.ok(await browser.evaluate('document.documentElement.scrollWidth <= window.innerWidth'));
       assert.equal(await browser.evaluate('getComputedStyle(document.querySelector(".pulso-summary")).gridTemplateColumns.split(" ").length'), width === 390 ? 1 : 2);
+      assert.equal(await browser.evaluate(`(() => {
+        const table = document.querySelector('#pulso-incident-history .pulso-table-scroll');
+        const command = document.querySelector('.pulso-command').getBoundingClientRect();
+        const service = document.querySelector('.pulso-service').getBoundingClientRect();
+        return ${width} === 390 ? table.scrollWidth > table.clientWidth && command.bottom <= service.top
+          : command.top === service.top && command.right <= service.left;
+      })()`), true);
       const image = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
       await writeFile(path.join(evidence, `${name}.png`), Buffer.from(image.data, 'base64'));
     }

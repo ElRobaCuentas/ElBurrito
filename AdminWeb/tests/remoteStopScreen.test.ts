@@ -125,7 +125,7 @@ test('la tarjeta exige confirmar, retiene el resultado al desaparecer e ignora A
 
   await browser.evaluate('window.stopTest.hide()');
   await click('Actualizar');
-  await shows('Detención remota · BUS-01');
+  await browser.waitFor('document.querySelector(".pulso-command h2")?.textContent === "Detención remota BUS-01"');
   await browser.evaluate(`window.stopTest.publish({ack: {
     ...window.stopTest.writes[0], status: 'confirmed', recordedAt: Date.now() }})`);
   await shows('Parada ejecutada por PILOTO · Firebase confirmado.');
@@ -171,7 +171,7 @@ for (const [field, value] of [['runId', 'B'.repeat(20)], ['pilotUid', 'otro-pilo
       window.stopTest.hide();
     }`);
     await click('Actualizar');
-    await shows('Detención remota · BUS-01');
+    await browser.waitFor('document.querySelector(".pulso-command h2")?.textContent === "Detención remota BUS-01"');
     await shows(confirmation);
 
     const showsConfirmation = `document.body.innerText.includes(${JSON.stringify(confirmation)})`;
@@ -179,7 +179,7 @@ for (const [field, value] of [['runId', 'B'.repeat(20)], ['pilotUid', 'otro-pilo
       target: {...window.stopTest.target, [${JSON.stringify(field)}]: ${JSON.stringify(value)}}})`);
     await browser.waitFor(`!${showsConfirmation}`);
     await browser.evaluate('window.stopTest.deny()');
-    await browser.waitFor('!document.querySelector(".pulso-technical")');
+    await browser.waitFor('!document.querySelector(".pulso-stop")');
     assert.equal(await browser.evaluate(showsConfirmation), false);
   });
 }
