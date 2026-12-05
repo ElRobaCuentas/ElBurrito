@@ -264,6 +264,15 @@ CASO 014).
 | Cómo interpretar | I07 desacopla el cierre local del ACK remoto: DETENER invalida recursos, espera el stop nativo y solicita `isActive: false` antes de liberar INICIAR. Una respuesta antigua solo informa diagnóstico. Un ACK o un heartbeat nuevo no prueban adquisición GPS reciente ni dos motores simultáneos. Sin persistencia en disco aún puede haber pendientes en memoria; no asumir cierre remoto garantizado. |
 | Acción | Si aparece PARADA LOCAL NO CONFIRMADA, reintentar DETENER; no iniciar otro recorrido hasta resolverla. Evidencia y residual del wrapper: CASO 020 de `resolved-bugs/driverapp.md`. |
 
+### La detención remota no se habilita o no se ejecuta
+
+| Paso | Qué comprobar |
+|------|---------------|
+| Síntoma | PULSO no habilita «Detener recorrido», la orden queda vencida o PILOTO no se detiene. |
+| Qué comprobar | Que la sesión sea administrativa; que el bus figure activo; `target.available` en `/pilotoStop/{busId}`; que no exista una `request` vigente; que `ubicacion_buses/{busId}/isActive` siga en `true` al emitir; que PILOTO conserve el proceso y la sesión técnica. |
+| Cómo interpretar | La orden vence a los 90 s y requiere `isActive:true`, un `target` propio y una cuenta técnica habilitada. `target.available:true` puede quedar obsoleto si el proceso murió. Un `ack` tardío es válido si coincide con `commandId` y `runId`; no reinicia una orden vencida. |
+| Acción | Revisar [tracking §9.7](../architecture/tracking.md#97-detención-remota) y el contrato en [esquema §4](../architecture/firebase-schema.md#4-nodos-de-administración). Si el proceso murió, usar la parada local o reiniciar PILOTO; no asumir que `available:true` garantiza ejecución. |
+
 ## 8. Mapbox
 
 ### El mapa no carga
@@ -338,6 +347,7 @@ no deben presentarse como resueltos.
 | Un solo bus visible en El Burrito | Límite del MVP; multi-bus está en `../planning/roadmap.md`. |
 | Sin geofencing ni cierre automático de vueltas | Límite del MVP; ver `../planning/roadmap.md` y ADR-020. |
 | Sin cierre remoto garantizado | No hay `onDisconnect`; si el proceso muere, `isActive` puede quedar en `true`. El heartbeat no garantiza cierre. Ver ADR-026. |
+| Detención remota | Implementada, probada en Samsung A20s y documentada; `target.available` puede quedar obsoleto y un ACK puede llegar tras el vencimiento. La firma de PILOTO `1.2.0` no es compatible con `1.1.0` para actualizar. Ver `../engineering/versioning-and-releases.md` §4. |
 | Etiqueta «Servicio de ubicación activo» | Describe el servicio Android local; no confirma publicación en RTDB ni conexión. |
 | iOS no soportado en PILOTO | Limitación de plataforma. |
 | Deriva GPS en interiores | Observada el 24/08/2026; no se afirma que siga ocurriendo. ADR-020 sigue experimental. |

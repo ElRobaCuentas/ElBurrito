@@ -205,6 +205,11 @@ operación (§8), evidencia del MVP (§9) y límites (§10). Los contratos RTDB 
 en `firebase-schema.md`; los comandos de desarrollo, pruebas y despliegue, en el
 [README de CENTRAL](../../AdminWeb/README.md#monitor-pulso-local-y-despliegue-remoto).
 
+La pantalla `/pulso` también ofrece la detención remota de un recorrido activo:
+CENTRAL escribe `/pilotoStop/{busId}` y PILOTO ejecuta la parada y publica el
+`ack`. El detalle está en [PULSO §7](pulso.md#detención-remota) y
+[tracking §8.9](tracking.md#89-detención-remota-desde-central).
+
 #### 3.2.1 Despliegue remoto e integración con CENTRAL (vigilancia activa)
 
 La vigilancia por servicio está publicada y validada según el responsable. Las pruebas del **18/11/2026** corresponden al monitor anterior por placa y se conservan como evidencia histórica.

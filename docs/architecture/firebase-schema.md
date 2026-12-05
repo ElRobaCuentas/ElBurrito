@@ -2,7 +2,7 @@
 
 ## 1. Visión General
 
-El contrato vigente corresponde a las [reglas R11](../../FirebaseLab/rules/i03-i04-t03-r01-r03-r11-piloto.rules.json), publicadas según confirmación del responsable. Los perfiles de conductores, la programación mensual y la autorización técnica son datos distintos. Las reglas y fixtures anteriores se conservan como evidencia en [FirebaseLab](../../FirebaseLab/README.md).
+El contrato vigente corresponde a las [reglas R11](../../FirebaseLab/rules/i03-i04-t03-r01-r03-r11-piloto.rules.json) y a su [extensión de detención remota](../../FirebaseLab/rules/i03-i04-t03-r01-r03-r11-piloto-remote-stop.rules.json), publicadas en producción según confirmación del responsable. La extensión agrega únicamente `/pilotoStop` (§4). Los perfiles de conductores, la programación mensual y la autorización técnica son datos distintos. Las reglas y fixtures anteriores se conservan como evidencia en [FirebaseLab](../../FirebaseLab/README.md).
 
 ## 2. Convenciones de Datos
 
@@ -36,6 +36,24 @@ PILOTO hace `update()` por placa. DETENER solo actualiza `isActive`; no renueva 
 | `/directorioMensualPiloto/{mes}/{idOpaco}` | Solo `nombreVisible`. Proyección de la programación, sin DNI, UID ni correos. Si la selección queda vacía se elimina el directorio del mes. |
 
 El guardado mensual escribe la programación y su proyección en un solo `update()` raíz. Ver [flujo administrativo](flows.md#56-flujo-administrativo) para elegibilidad y límites de concurrencia.
+
+### `/pilotoStop/{busId}`
+
+Canal privado de la detención remota. CENTRAL lo lee y emite órdenes; PILOTO lo
+usa solo durante un recorrido iniciado. No reemplaza `/ubicacion_buses`:
+`isActive:false` sigue siendo la señal de detención para El Burrito y PULSO.
+
+| Campo | Contrato |
+|---|---|
+| `target` | `{ runId, pilotUid, available }`. PILOTO lo registra al abrir el canal en INICIAR. `available:true` exige un bus registrado y un `runId` nuevo; `available:false` solo retira el `target` propio y exige el mismo `runId`. |
+| `request` | `{ commandId, runId, pilotUid, action:'STOP', issuedBy, issuedAt, expiresAt }`. Lo escribe un administrador. Exige bus registrado, `ubicacion_buses/{busId}/isActive:true`, `target.available:true`, identidad coincidente, `/pilotos/{pilotUid}:true` y que el `commandId` no reutilice el último `ack`. No puede reemplazar una solicitud vigente del mismo recorrido. `expiresAt` debe quedar entre 5 s y 120 s en el futuro; `issuedAt`, dentro de los últimos 5 s. |
+| `ack` | `{ commandId, runId, status, recordedAt }`. Lo escribe PILOTO y debe coincidir con el `request`; no puede sobrescribir el mismo `commandId`. `status` es `confirmed`, `stop_failed` o `publication_failed`. |
+| `issuedBy` | UID del administrador que emitió la orden. Las reglas exigen que exista en `/administradores`. |
+
+Solo los administradores leen el nodo completo. PILOTO puede leer
+`request/commandId` para detectar la señal y el `request` completo mientras el
+`target` sea propio, esté disponible y la orden conserve al menos 5 s de
+vigencia. El detalle del ciclo está en [tracking §8.9](tracking.md#89-detención-remota-desde-central).
 
 ### `/administradores/{auth.uid}`
 
@@ -85,6 +103,7 @@ en el dispositivo ([ADR-034](../adr/adr-034.md)).
 - Las escrituras multirruta son atómicas para las rutas enviadas; una lectura previa no es un bloqueo. El guardado mensual se serializa dentro de una instancia de CENTRAL, no entre pestañas o sesiones.
 - Un cambio de bus no mueve una ejecución en curso. Las reglas protegen el catálogo operativo, pero no detectan un foreground service vivo ni exigen confirmar la parada para cambiar la selección. Ver [tracking §8](tracking.md#8-ciclo-de-vida-del-tracking).
 - R11 autoriza a un UID técnico habilitado a escribir ubicación de **cualquier bus registrado**. Es el cliente el que usa `/busOperativo`; la regla no exige que la placa escrita coincida con ese valor. La operación utiliza una sola cuenta técnica y un teléfono compartido; las reglas no imponen por sí mismas esa cardinalidad.
+- `/pilotoStop` es un canal de coordinación, no telemetría: `target.available:true` indica que PILOTO registró un destinatario, no que su proceso siga vivo. Si el proceso muere antes de retirarlo, el valor puede quedar obsoleto. Un `ack` puede llegar después de los 90 s de vigencia; CENTRAL lo aplica si coincide con la orden. Ver [tracking §9.7](tracking.md#97-detención-remota).
 
 ## 8. Índices Requeridos
 
@@ -95,6 +114,7 @@ Las rutas operativas de R11 no necesitan el antiguo `.indexOn: ["choferId"]`. La
 | Ruta | Lectura | Escritura desde clientes |
 |---|---|---|
 | `/ubicacion_buses` | Pública en la raíz (El Burrito y PULSO) | Administradores; PILOTO habilitado solo bajo una placa registrada |
+| `/pilotoStop` | Administradores; PILOTO solo su `target`/`request` propios | Administradores emiten `request`; PILOTO registra `target` y `ack` con reglas de identidad, destino y vigencia |
 | `/pilotos` | Denegada | Denegada; provisión y retiro del vínculo desde Consola |
 | `/busOperativo` | Administradores y cuenta técnica habilitada | Administradores; requiere string y bus existente antes y después de la escritura |
 | `/buses`, `/choferes`, `/administradores` | Administradores | Administradores; no se puede borrar el bus operativo |

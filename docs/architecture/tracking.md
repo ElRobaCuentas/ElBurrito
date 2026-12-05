@@ -127,6 +127,36 @@ La etiqueta «Servicio de ubicación activo» describe el servicio Android local
 ejecución. No afirma que la última posición se haya publicado en RTDB ni
 distingue conectado/desconectado. `DriverApp` escucha `.info/connected` para el respaldo técnico de inicio, no para certificar publicación.
 
+### 8.9 Detención remota desde CENTRAL
+
+CENTRAL puede emitir una orden de detención a un recorrido activo mediante
+`/pilotoStop/{busId}`. La orden no sustituye DETENER local: al ejecutarse,
+PILOTO usa el mismo `stopProcess` y la misma publicación `isActive:false`.
+
+1. Al confirmar INICIAR, PILOTO registra `target` con un `runId` propio y
+   `available:true`, y escucha `request/commandId`. La recuperación de una
+   ejecución no abre un segundo canal.
+2. CENTRAL solo habilita la acción con sesión administrativa, servicio de PULSO
+   sin error, el bus entre las placas activas de la última comprobación,
+   conexión y reloj de servidor disponibles, `target.available:true` y sin una
+   orden vigente. El diálogo advierte que la orden vence a los 90 s.
+3. La escritura usa REST, no la cola offline del SDK. CENTRAL revalida la
+   identidad del recorrido antes de emitir y no redirige la orden si el bus
+   cambió. Un cambio de `runId` o `pilotUid` descarta el intento anterior; si el
+   bus deja de estar activo, conserva la espera de una confirmación tardía.
+4. PILOTO valida la orden por REST dentro de una ventana de 4 s, con reloj de
+   pared y monotónico, y comprueba `runId`, `pilotUid`, `action:STOP`, emisor y
+   vigencia. Recién entonces ejecuta la parada local y publica el `ack`.
+5. El `ack` distingue tres resultados: `confirmed` (parada local y publicación
+   de `isActive:false` confirmadas), `stop_failed` (la parada local no se
+   confirmó) y `publication_failed` (la parada local se confirmó, pero no la
+   publicación). CENTRAL aplica un `ack` tardío si coincide con la orden.
+
+Si el proceso de PILOTO muere antes de retirar `target`, el nodo puede quedar
+con `available:true` aunque no haya destinatario. Es un límite de presencia, no
+una prueba de que la orden vaya a ejecutarse. Tampoco hay reintento automático de
+una orden vencida: CENTRAL debe emitir otra. Ver [esquema §4](firebase-schema.md#4-nodos-de-administración).
+
 ## 9. Consideraciones de Implementación y Límites
 
 ### 9.1 Android 14 y foreground service
@@ -197,4 +227,33 @@ versionado, una carpeta de simulación ni una integración actual que escriba a
 otro path como segundo productor. Si existe una herramienta externa de
 simulación, debe documentarse por separado con su ruta, propósito y estado; no
 se presenta aquí como parte de la topología productiva.
+
+### 9.7 Detención remota
+
+- `target.available:true` depende de que PILOTO haya registrado el canal y no lo
+  haya retirado; no es presencia en vivo. Un kill del proceso puede dejarlo
+  obsoleto y CENTRAL mostrar disponibilidad sin destinatario.
+- Un `ack` puede registrarse después de los 90 s de vigencia de la orden. La
+  interfaz lo acepta si `commandId` y `runId` coinciden; no es un fallo de la
+  orden original.
+- La orden exige `ubicacion_buses/{busId}/isActive:true` al escribirla. Si el
+  recorrido ya se detuvo localmente, la escritura puede rechazarse aunque PULSO
+  muestre el estado activo de la última comprobación.
+- La actualización de Android System WebView del 04/12/2026 (18:17:40) mató el
+  proceso de PILOTO durante una prueba prolongada (`installPackageLI`; Logcat y
+  ApplicationExitInfo). No fue un fallo de la detención remota; PULSO detectó la
+  interrupción y, tras el incidente, se reverificaron INICIAR y DETENER manual.
+  Las actualizaciones automáticas del Samsung A20s se desactivaron para el
+  mantenimiento.
+
+Evidencia física: tres pruebas exitosas en Samsung Galaxy A20s por WiFi; una
+detención se ejecutó tras 34 min con pantalla apagada y el teléfono
+desconectado de la alimentación. Los ACK tardíos observados se admitieron. La
+cuarta prueba prolongada quedó interrumpida por la actualización de WebView
+descrita arriba. Las reglas de `/pilotoStop` y la versión de CENTRAL con la
+detención remota están publicadas en producción. El Samsung A20s es el
+dispositivo provisional; el Motorola Moto G24 Power, dispositivo operativo
+previsto, quedó temporalmente fuera de servicio por un problema de IMEI. Quedan
+pendientes, sin bloquear la operación, la validación de varias horas en segundo
+plano y la de la nueva versión en Motorola.
 

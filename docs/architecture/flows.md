@@ -213,7 +213,16 @@ INICIAR
 
 DETENER
     → stopBusService() → isActive:false
+
+DETENCIÓN REMOTA (CENTRAL)
+    → /pilotoStop/{busId}/request (REST, vence a los 90 s)
+    → PILOTO valida y ejecuta stopProcess()
+    → /pilotoStop/{busId}/ack + /ubicacion_buses/{busId} isActive:false
 ```
+
+La detención remota exige `isActive:true` y un `target` disponible; no sustituye
+la parada local ni la confirmación de `false`. Su ciclo está en
+[tracking §8.9](tracking.md#89-detención-remota-desde-central).
 
 - El PIN de cuatro dígitos se verifica localmente por UID con HMAC y Android Keystore; cinco fallos limitan intentos. La configuración inicial requiere autorización técnica y la recuperación exige reautenticación. Un PIN ya configurado permite desbloqueo local sin red salvo revocación conocida; no concede permisos remotos ni garantiza que INICIAR esté habilitado (ver [respaldo offline](tracking.md#86-identidad-i08-y-respaldo-offline)).
 - El PIN no viaja a Firebase. Bloquear la app conserva la sesión y solo se ofrece con el motor libre. Una denegación técnica invalida el desbloqueo; si hay una ejecución activa, la app conserva los controles de parada.
@@ -235,6 +244,7 @@ pertenecen al README de cada aplicación; esta tabla es el mapa de arquitectura.
 | `src/screen/MonthlyDrivers.tsx`, `src/services/pilotTripAccess.ts` | Nombres del mes y resolución de inicio por placa, respectivamente |
 | `src/screen/SendCoordinates.tsx` | Permisos, foreground service, GPS, heartbeat, watchdog y parada |
 | `src/services/firebase_service.ts` | `updateBusLocation()` y `stopBusService()` contra RTDB |
+| `src/services/remoteStop.ts` | Receptor REST de la detención remota, validación de vigencia y ACK |
 | `src/shared/utils/timeout.ts` | Helper con timeout para lecturas RTDB |
 
 ### CENTRAL (AdminWeb)
@@ -259,6 +269,8 @@ pertenecen al README de cada aplicación; esta tabla es el mapa de arquitectura.
 | `src/features/pulso/services/pulso_service.ts` | Cliente de `GET /api/pulso` con el token de sesión y validación del contrato |
 | `src/features/pulso/pulsoPresentation.ts` | Etiquetas y formato es-PE de la pantalla PULSO |
 | `src/features/pulso/screen/PulsoScreen.tsx` | Vista `/pulso`: estados diferenciados y refresco automático cada 60 s con Actualizar manual |
+| `src/features/pulso/services/remoteStop.ts` | Contrato de `/pilotoStop`, envío REST de la orden y validación del ACK |
+| `src/features/pulso/screen/RemoteStopControl.tsx` | Botón, diálogo y estados de la detención remota |
 | `src/shared/config/env.ts` | Validación de `VITE_FIREBASE_*` y del origen HTTPS opcional de PULSO (`VITE_PULSO_API_ORIGIN`) |
 | `src/shared/config/firebase.ts` | Instancia de Firebase (Firebase JS SDK) |
 | `src/shared/utils/dni.ts` | Normalización y validación de DNI |

@@ -81,3 +81,32 @@ backport pendiente.
 `error.code`; reconocer el mensaje exacto evita que un caso de autorización se
 disfrace de fallo de infraestructura. La autorización real no depende de este
 gate ni de la UI: el Worker la revalida por su cuenta.
+
+## CASO 003 — La confirmación de detención remota podía sobrevivir al cambio de recorrido
+
+**Fecha:** 04/12/2026.
+
+**Síntoma:** en PULSO, un intento de detención remota podía seguir mostrando el
+envío o un resultado anterior después de que el recorrido cambiara de
+`runId`/`pilotUid`. El vencimiento tampoco aclaraba que un `ack` podía llegar
+después.
+
+**Causa:** el estado local del intento no se descartaba al cambiar la identidad
+del `target`, y el texto de vencimiento no distinguía la espera de una
+confirmación tardía.
+
+**Solución:** `AdminWeb/src/features/pulso/screen/RemoteStopControl.tsx` descarta
+el intento si `runId` o `pilotUid` cambian, lo conserva cuando el bus deja de
+estar activo y aplica un `ack` válido posterior al vencimiento. El mensaje de
+orden vencida ahora indica que aún puede llegar una confirmación tardía. Las
+pruebas están en `AdminWeb/tests/remoteStopScreen.test.ts`.
+
+**Verificación:** `npm run test:pulso` 40/40, `npm exec -- tsc -b` y
+`npm run lint` aprobados.
+
+**Estado:** corregido en `a11028e`, desplegado en producción según confirmación
+del responsable.
+
+**Lección:** la identidad del recorrido (`runId`/`pilotUid`) debe gobernar el
+estado visual del intento; ocultar el `target` no significa que la operación
+anterior haya terminado.
