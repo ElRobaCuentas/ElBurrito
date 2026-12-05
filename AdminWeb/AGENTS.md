@@ -10,7 +10,7 @@ Consultar [desarrollo](README.md#desarrollo), [build](README.md#build-y-vista-pr
 
 ## 3. Arquitectura mínima
 
-`main.tsx` → `App.tsx` (auth gate) → `AdminNavigator` → pantallas del panel. Rutas: `/` (Programación mensual), `/choferes`, `/buses`, `/admins` y `/pulso`; las rutas desconocidas redirigen a `/`.
+`main.tsx` → `App.tsx` (auth gate) → `AdminNavigator` → pantallas del panel. Rutas: `/` redirige a `/pulso` (pantalla inicial), `/programacion-mensual`, `/choferes`, `/buses` y `/admins`; las rutas desconocidas redirigen a `/pulso`.
 
 | Archivo | Responsabilidad |
 |---|---|

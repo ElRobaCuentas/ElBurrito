@@ -132,7 +132,7 @@ export function RemoteStopControl({ busId, active, now, retain }: {
       : !target?.available ? 'Sin destinatario disponible para detención remota.' : null;
 
   if (!active && !status && !feedback) return null;
-  return <div className="pulso-technical">
+  return <div className="pulso-stop">
     {active ? <Button type="button" variant="secondary" disabled={!ready}
       onClick={() => { if (ready && target) setSelected({ runId: target.runId, pilotUid: target.pilotUid }); }}>
       Detener recorrido

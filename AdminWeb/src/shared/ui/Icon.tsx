@@ -19,6 +19,7 @@ export type IconName =
   | 'shieldOff'
   | 'info'
   | 'clock'
+  | 'activity'
   | 'users'
   | 'chevronRight';
 
@@ -136,6 +137,7 @@ const ICONS: Record<IconName, ReactNode> = {
       <path d="M12 7v5l3 2" />
     </>
   ),
+  activity: <path d="M3 12h4l2.5 6 5-12 2.5 6h4" />,
   users: (
     <>
       <circle cx="9" cy="8" r="3.5" />
