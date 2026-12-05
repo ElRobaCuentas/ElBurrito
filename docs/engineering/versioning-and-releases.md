@@ -423,3 +423,28 @@ etiqueta, fue de 17 suites y 256 pruebas aprobadas, TypeScript sin errores y
 12 errores y 46 advertencias de lint preexistentes. El responsable reportó
 pruebas funcionales manuales satisfactorias. La validación real de
 actualización y coexistencia con `1.2.1 (4)` sigue pendiente.
+
+## 14. Historial de recorridos de PULSO
+
+Entrega publicada y validada en producción el **05/12/2026**. Corresponde al
+historial permanente de recorridos de PULSO ([ADR-033](../adr/adr-033.md)) y no
+acredita el cierre del MVP general. La política general de CENTRAL y PULSO sigue
+en §8; esta sección registra solo la entrega del historial.
+
+| Dato | Valor confirmado |
+|------|------------------|
+| Integración | PR #12 integrado en `main`; SHA fuente oficial `9ce9fe41f0f043462298abe8c6f21dbfe0fc7d8a`. |
+| Validación | Worker 146/146; CENTRAL 43/43; integración API 6/6; integración de pantalla 9/9; `typecheck`, `lint` y `build` aprobados; compatibilidad con detención remota validada localmente. |
+| D1 | Entorno `production`, base `pulso-memory-production`; `0005_tracking_trips.sql` aplicada, sin migraciones pendientes y `PRAGMA quick_check` correcto. Conservados `tracking_state` (2), `tracking_observations` (13474), `tracking_incidents` (5) y `service_checks` (1). |
+| Worker | `pulso-monitor`, `https://pulso-monitor.elburrito.workers.dev`, Version ID `736051cf-bd4d-4d72-a0f2-f8b7ec41c4f5`; cron cada minuto conservado y ejecuciones consecutivas correctas. `OPTIONS` y `GET /api/pulso` correctos desde CENTRAL. Deployment ID no proporcionado. |
+| CENTRAL | Firebase Hosting `burritounmsm`, `https://burritounmsm.web.app/pulso`; publicación y visualización del historial, filtros, totales diarios y clasificación confirmadas por el responsable. Version ID y Release ID de Hosting no proporcionados. |
+| Recuperación | Respaldo privado de 3395 observaciones; 21 períodos cerrados identificados; excluido el 28/11 por evidencia insuficiente. Recuperados 20 períodos de `EAP-439` (inicio entre el 30/11 y el 04/12): primero el recorrido autorizado del 01/12 (17:02:12–21:29:12) y luego los otros 19 con autorización expresa. Sin duplicados; total histórico aproximado de 56 h 13 min de actividad declarada. No se implementó un backfill general. |
+| Prueba en producción | `EAP-439` de 13:01:12 a 13:05:11 (3 min 59 s, `Muy corto`), 0 incidentes; registro y cierre automático visualizados en CENTRAL. |
+| Estado final en D1 | `origin=reconstructed`: 20; `origin=observed`: 1; total 21 recorridos. Visualización posterior confirmada por el responsable. |
+
+El **Deployment ID** del Worker, el **Version ID** y el **Release ID** de Hosting
+no fueron proporcionados; no se deducen ni se registran valores inventados. La
+recuperación de 1 a 20 recorridos fue una excepción puntual autorizada, no un
+backfill ni un cambio de alcance. Los límites funcionales, la clasificación, la
+retención, la semántica de observación y el comportamiento de rollback descritos
+en [PULSO §6–8](../architecture/pulso.md#8-operación-en-producción) se mantienen.

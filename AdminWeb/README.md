@@ -142,7 +142,9 @@ El nombre `t04-local` se conserva para la conexión aislada a Auth y RTDB locale
 
 El monitor vive en `monitor/` y se ejecuta aparte del panel. Su MVP quedó
 implementado, desplegado y validado operativamente el **18/11/2026**. El
-[documento principal de PULSO](../docs/architecture/pulso.md)
+historial de recorridos se publicó y validó en producción el **05/12/2026**
+([registro de entrega](../docs/engineering/versioning-and-releases.md#14-historial-de-recorridos-de-pulso)).
+El [documento principal de PULSO](../docs/architecture/pulso.md)
 explica funcionamiento, indicadores, límites y evidencia; aquí se mantienen los
 procedimientos para desarrollar, probar y operar sus componentes.
 
@@ -250,7 +252,9 @@ El contrato vigente del Worker requiere las migraciones `0001`–`0005` (incluid
 `service_checks` y `tracking_trips`); el estado operativo informado está en el
 [registro de entrega](../docs/engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa).
 La migración `0005` es aditiva y debe aplicarse antes de publicar el Worker que
-archiva recorridos. Un Worker anterior a `0005` ignora `tracking_trips`.
+archiva recorridos. Un Worker anterior a `0005` ignora `tracking_trips`. En
+`pulso-memory-production`, `0005` está aplicada desde el 05/12/2026, sin
+migraciones pendientes y con `PRAGMA quick_check` correcto.
 Para mantenimiento futuro, revisar primero cuenta, entorno, binding, UUID y
 migraciones pendientes contra `wrangler.jsonc`. Antes de ejecutar los pasos
 aplicables, seguir la [política de publicación y fijación del SHA](../docs/engineering/versioning-and-releases.md#8-central-y-pulso).
@@ -317,15 +321,25 @@ remoto. Las referencias de publicación y compatibilidad de rollback están en
 
 ### Recuperación puntual del recorrido EAP-439
 
-Procedimiento único para el bus `EAP-439`, período iniciado el martes 1/12/2026
-a las 17:02:12 (`America/Lima`). No es un backfill: no se recuperan otros
-recorridos, pruebas ni días anteriores. Requiere `0005` aplicada, el cierre ya
-observado en D1 y el `started_at` original en milisegundos. La secuencia de la
-primera entrega con historial es: aplicar `0005`, ejecutar esta recuperación,
-desplegar el Worker y publicar CENTRAL al final. El Worker limpia
-`observed_trip_started_at` al observar `false`; si no se conservó ese valor, no
-se sustituye por una hora aproximada. El timestamp exacto queda pendiente de
-confirmación y no se ejecuta sin él.
+**Ejecutado históricamente el 05/12/2026.** Sobre un respaldo privado de 3395
+observaciones se identificaron 21 períodos cerrados de `EAP-439`. Se excluyó el
+período del 28/11 por evidencia insuficiente de su inicio. Primero se recuperó el
+recorrido originalmente autorizado del martes 1/12/2026 (17:02:12–21:29:12,
+`America/Lima`); después, con autorización expresa del responsable, se recuperaron
+los otros 19 mediante el mismo script. Todas las inserciones usaron timestamps y
+`check_id` originales y las comprobaciones del script contra D1, sin duplicados.
+El total histórico aproximado es de 56 h 13 min de actividad declarada, no de
+circulación efectiva. La ampliación de 1 a 20 recorridos fue una excepción
+puntual autorizada; no se implementó un backfill general. El estado final quedó
+con `origin=reconstructed` (20) y `origin=observed` (1).
+
+**Instrucciones reutilizables.** Las siguientes instrucciones sirven para una
+recuperación puntual autorizada de un período ya cerrado y con evidencia
+verificable. No autorizan por sí solas nuevas recuperaciones, no sustituyen la
+autorización del responsable y no completan evidencia faltante. Requieren `0005`
+aplicada, el cierre ya observado en D1 y el `started_at` original en milisegundos.
+El Worker limpia `observed_trip_started_at` al observar `false`; si no se conservó
+ese valor, no se sustituye por una hora aproximada.
 
 Desde `AdminWeb/monitor/worker`, revisar primero en modo solo lectura:
 
@@ -373,11 +387,12 @@ filas, ejecutar `verify`: puede ser una fila ya insertada o una evidencia que ya
 no coincide; no reintentar a ciegas. La verificación debe mostrar el inicio y el
 fin esperados y `origin='reconstructed'`.
 
-Después, desplegar el Worker y confirmar que el cron persiste comprobaciones y
-que `GET /api/pulso` devuelve el recorrido. Publicar CENTRAL al final y verificar
-la tarjeta. Si un rollback pierde un cierre, PULSO no inventa la hora: la fila
-queda sin archivar y se marca `superseded=1` al abrir un período posterior; el
-índice abierto único no bloquea ese nuevo recorrido. Ver
+Con el Worker y CENTRAL ya publicados, la recuperación no exige volver a
+desplegarlos: confirmar que `GET /api/pulso` devuelve el recorrido y que la
+tarjeta lo muestra. En una entrega nueva, desplegar el Worker y publicar CENTRAL
+después de la recuperación. Si un rollback pierde un cierre, PULSO no inventa la
+hora: la fila queda sin archivar y se marca `superseded=1` al abrir un período
+posterior; el índice abierto único no bloquea ese nuevo recorrido. Ver
 [PULSO §8](../docs/architecture/pulso.md#8-operación-en-producción).
 
 ### Mantenimiento de la vigilancia
