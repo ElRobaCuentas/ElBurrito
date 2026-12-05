@@ -9,12 +9,13 @@ import { PulsoScreen } from '../features/pulso/screen/PulsoScreen';
 export const AdminNavigator = () => (
   <AppShell>
     <Routes>
-      <Route path="/" element={<MonthlyScheduleScreen />} />
+      <Route path="/" element={<Navigate to="/pulso" replace />} />
+      <Route path="/pulso" element={<PulsoScreen />} />
+      <Route path="/programacion-mensual" element={<MonthlyScheduleScreen />} />
       <Route path="/choferes" element={<ChoferesScreen />} />
       <Route path="/buses" element={<BusesScreen />} />
       <Route path="/admins" element={<AdminsScreen />} />
-      <Route path="/pulso" element={<PulsoScreen />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/pulso" replace />} />
     </Routes>
   </AppShell>
 );

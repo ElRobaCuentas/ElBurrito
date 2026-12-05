@@ -85,11 +85,11 @@ completo se mantiene en la [arquitectura compartida](../docs/architecture/overvi
 
 | Módulo | Ruta | Descripción |
 |--------|------|-------------|
-| **Programación mensual** | `/` | Seleccionar mes de Lima, bus previsto y conductores activos. Guarda también el directorio mensual de PILOTO. |
+| **Programación mensual** | `/programacion-mensual` | Seleccionar mes de Lima, bus previsto y conductores activos. Guarda también el directorio mensual de PILOTO. |
 | **Choferes** | `/choferes` | Crear, listar, editar y activar/desactivar perfiles. No crea cuentas de Firebase Auth; desactivar conserva el perfil. |
 | **Buses** | `/buses` | Crear, listar, activar/desactivar y eliminar buses, y seleccionar el bus operativo. Al crear se inicializa su ubicación inactiva; no se permite eliminar el bus seleccionado. |
 | **Administradores** | `/admins` | Crear, editar y retirar el acceso administrativo. Crear genera cuenta Firebase Auth (`{dni}@admin.com`) y nodo en `/administradores/{uid}`. Retirar acceso borra solo el nodo RTDB; la cuenta Auth se elimina manualmente en Firebase Console |
-| **PULSO** | `/pulso` | Consultar el estado e historial de seguimiento sin iniciar comprobaciones. |
+| **PULSO** | `/pulso` | Consultar el estado e historial de seguimiento sin iniciar comprobaciones. Es la pantalla inicial del panel. |
 
 ### Programación y bus operativo
 

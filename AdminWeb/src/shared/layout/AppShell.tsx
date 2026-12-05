@@ -9,21 +9,33 @@ import { ConfirmDialog } from '../ui/Modal';
 import { initialsOf } from '../utils/format';
 import { SessionContext } from './SessionContext';
 
-const NAV_ITEMS: { to: string; label: string; icon?: IconName }[] = [
-  { to: '/', label: 'Programación mensual', icon: 'calendar' },
-  { to: '/choferes', label: 'Conductores', icon: 'drivers' },
-  { to: '/buses', label: 'Buses', icon: 'bus' },
-  { to: '/admins', label: 'Administradores', icon: 'admins' },
-  { to: '/pulso', label: 'PULSO', icon: 'clock' },
+type NavItem = { to: string; label: string; icon: IconName };
+
+const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
+  {
+    label: 'OPERACIONES',
+    items: [{ to: '/pulso', label: 'PULSO', icon: 'activity' }],
+  },
+  {
+    label: 'ADMINISTRACIÓN',
+    items: [
+      { to: '/programacion-mensual', label: 'Programación mensual', icon: 'calendar' },
+      { to: '/choferes', label: 'Conductores', icon: 'drivers' },
+      { to: '/buses', label: 'Buses', icon: 'bus' },
+      { to: '/admins', label: 'Administradores', icon: 'admins' },
+    ],
+  },
 ];
 
 const TITLES: Record<string, string> = {
-  '/': 'Programación mensual',
+  '/pulso': 'PULSO',
+  '/programacion-mensual': 'Programación mensual',
   '/choferes': 'Conductores',
   '/buses': 'Buses',
   '/admins': 'Administradores',
-  '/pulso': 'PULSO',
 };
+
+const DEFAULT_TITLE = 'PULSO';
 
 export const AppShell = ({ children }: { children: ReactNode }) => {
   const location = useLocation();
@@ -54,7 +66,7 @@ export const AppShell = ({ children }: { children: ReactNode }) => {
     setDrawerOpen(false);
   }, [location.pathname]);
 
-  const pageTitle = TITLES[location.pathname] ?? TITLES['/'];
+  const pageTitle = TITLES[location.pathname] ?? DEFAULT_TITLE;
   const fullName = admin
     ? `${admin.nombres ?? ''} ${admin.apellidos ?? ''}`.trim()
     : '';
@@ -70,7 +82,7 @@ export const AppShell = ({ children }: { children: ReactNode }) => {
   const handleLogout = async () => {
     setConfirmLogout(false);
     await signOut(firebaseAuth);
-    navigate('/');
+    navigate('/pulso');
   };
 
   return (
@@ -84,20 +96,24 @@ export const AppShell = ({ children }: { children: ReactNode }) => {
         </div>
 
         <nav className="sidebar-nav">
-          {NAV_ITEMS.map(item => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.to === '/'}
-              className={({ isActive }) =>
-                ['nav-item', isActive ? 'is-active' : ''].filter(Boolean).join(' ')
-              }
-            >
-              <span className="nav-icon">
-                {item.icon ? <Icon name={item.icon} size={19} /> : null}
-              </span>
-              {item.label}
-            </NavLink>
+          {NAV_GROUPS.map(group => (
+            <div className="nav-group" key={group.label}>
+              <div className="nav-section-label">{group.label}</div>
+              {group.items.map(item => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) =>
+                    ['nav-item', isActive ? 'is-active' : ''].filter(Boolean).join(' ')
+                  }
+                >
+                  <span className="nav-icon">
+                    <Icon name={item.icon} size={19} />
+                  </span>
+                  {item.label}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
 

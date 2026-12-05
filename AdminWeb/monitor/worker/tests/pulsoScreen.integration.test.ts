@@ -128,7 +128,7 @@ after(async () => {
 
 describe('Central → proxy Vite → Worker real → misma D1 local', { timeout: 120000 }, () => {
   it('entra con el login existente, navega desde el menú y muestra carga y D1 vacía', async () => {
-    await browser.send('Page.navigate', { url: `${origin}/` });
+    await browser.send('Page.navigate', { url: `${origin}/programacion-mensual` });
     await login('12345678');
     await browser.waitFor('!!document.querySelector("a[href=\'/pulso\']")');
     pauseApi = true;

@@ -81,6 +81,12 @@
   background: var(--color-on-ink-line);
 }
 
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .nav-item {
   position: relative;
   display: flex;
@@ -144,7 +150,7 @@
 }
 
 .nav-section-label {
-  padding: var(--sp-4) var(--sp-3) var(--sp-1);
+  padding: var(--sp-4) var(--sp-3) var(--sp-1) 38px;
   font-size: var(--fs-xs);
   font-weight: var(--fw-semibold);
   letter-spacing: 0.4px;
