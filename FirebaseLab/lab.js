@@ -15,7 +15,7 @@ export const R01_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-r01-piloto.r
 export const R03_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-r01-r03-piloto.rules.json');
 const REGRESSION_TEST_FILES = [
   'tests/rules.test.js', 'tests/i03-choferes.test.js', 'tests/i03-asignaciones.test.js',
-  'tests/i04-comentarios.test.js', 'tests/t03-piloto.test.js', 'tests/r03-piloto.test.js',
+    'tests/i04-comentarios.test.js', 'tests/t03-piloto.test.js', 'tests/r03-piloto.test.js', 'tests/piloto-remote-stop.test.js',
 ].join(' ');
 const INTEGRATION_TEST_FILES = 'tests/auth-rtdb.integration.test.js';
 const TEST_FILES = {
@@ -23,6 +23,7 @@ const TEST_FILES = {
   integration: INTEGRATION_TEST_FILES,
   all: `${INTEGRATION_TEST_FILES} ${REGRESSION_TEST_FILES}`,
   'r03-test': 'tests/r03-piloto.test.js',
+  't01-test': 'tests/piloto-remote-stop.test.js',
 };
 
 // Una sola frontera de configuración, antes de crear clientes o cargar fixtures.
@@ -113,8 +114,8 @@ async function requireFreePorts() {
 }
 
 async function main(mode) {
-  assert.ok(['test', 'integration', 'all', 'emulators', 'b2', 't04', 't04-test', 'r02', 'r02-test', 'r03', 'r03-test'].includes(mode),
-    'Uso: node lab.js test|integration|all|emulators|b2|t04|t04-test|r02|r02-test|r03|r03-test');
+  assert.ok(['test', 'integration', 'all', 'emulators', 'b2', 't04', 't04-test', 'r02', 'r02-test', 'r03', 'r03-test', 't01-test'].includes(mode),
+    'Uso: node lab.js test|integration|all|emulators|b2|t04|t04-test|r02|r02-test|r03|r03-test|t01-test');
   const config = await loadConfiguration();
   await requireFreePorts();
   const javaHome = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Android', 'Android Studio', 'jbr');

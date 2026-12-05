@@ -118,8 +118,10 @@ consultar el [esquema Firebase](../docs/architecture/firebase-schema.md).
 - Tracking en segundo plano con heartbeat y watchdog. La conexión, los
   permisos o la terminación del proceso pueden interrumpir las publicaciones;
   el watchdog intenta recuperar fallos mientras el proceso sigue vivo.
+- Detención remota desde PULSO para un recorrido activo, con confirmación de
+  PILOTO y límites de presencia documentados.
 
-Android **1.1.0 (2)**: compilación release, instalación y validación física confirmadas por el responsable. Ver [estado de entrega](../docs/engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa) y [ciclo de tracking](../docs/architecture/tracking.md#8-ciclo-de-vida-del-tracking), con respaldo de inicio offline y límites de recuperación.
+Android **1.2.0 (3)**: compilación release, instalación y pruebas físicas de detención remota confirmadas en Samsung Galaxy A20s; la validación prolongada en el Motorola operativo sigue pendiente y no bloquea la operación. La firma oficial y su verificación están en el [procedimiento de entrega](../docs/engineering/versioning-and-releases.md#4-compilar-y-verificar-el-artefacto). Ver también [estado de entrega](../docs/engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa) y [ciclo de tracking](../docs/architecture/tracking.md#8-ciclo-de-vida-del-tracking), con respaldo de inicio offline y límites de recuperación.
 
 **Pendiente**: geofencing. La programación mensual no implementa control de turnos.
 

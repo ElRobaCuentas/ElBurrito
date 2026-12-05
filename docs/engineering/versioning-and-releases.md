@@ -154,7 +154,7 @@ $fileName = "burrito-driver-v$version-vc$code.apk"
 $buildTools = "$env:LOCALAPPDATA\Android\Sdk\build-tools\36.0.0"
 & "$buildTools\aapt.exe" dump badging "$source" # Ver paquete y versión/código.
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo inspeccionar el APK.' }
-& "$buildTools\apksigner.bat" verify --verbose --print-certs "$source"
+& "$repoRoot\scripts\verify-piloto-signature.ps1" -ApkPath $source
 if ($LASTEXITCODE -ne 0) { throw 'Falló la verificación de firma.' }
 ```
 
@@ -162,6 +162,36 @@ Conservar `com.burritodriverapp` y la firma release de la instalación existente
 Contrastar la huella del certificado con la entrega instalada conocida; no
 confundirla con el hash del archivo. Resolver discrepancias antes de instalar,
 sin desinstalar para eludirlas. Elegir SemVer de tres componentes en la próxima entrega.
+
+#### Firma oficial de PILOTO (vigente desde 1.2.0)
+
+El APK release de PILOTO usa el paquete `com.burritodriverapp`, el alias
+`my-key-alias` y un certificado RSA 2048 con huella SHA-256:
+
+`8aa2d8a623e5e2aa4c83f0101a60f8ed40bff426c2eac26c249cb7e061b0fd68`
+
+La huella identifica el certificado, no el archivo. El APK `1.2.0 (3)` está
+firmado con el esquema v2 y un único firmante; su SHA-256 es
+`EFDEDAE4F6C19F1B18D8C72247B87F9A4537247A6FE9E2730B9A2D2A695CDD70`.
+
+PILOTO `1.1.0 (2)` y `1.2.0 (3)` no son compatibles para actualización porque
+Android exige que la firma coincida. La corrección fue una reinstalación puntual;
+la firma de `1.2.0` se adopta como permanente. Toda versión futura debe usar la
+misma clave y verificarse antes de distribuir. Cambiar de clave obliga a
+desinstalar y repite la incompatibilidad. No se generó otro keystore ni se
+modificaron claves o contraseñas.
+
+Antes de publicar, ejecutar desde la raíz del monorepo:
+
+```powershell
+.\scripts\verify-piloto-signature.ps1 -ApkPath $source
+if ($LASTEXITCODE -ne 0) { throw 'La firma no coincide con la oficial.' }
+```
+
+El verificador localiza `apksigner` en el SDK configurado, exige una firma válida,
+un único firmante y la huella oficial, y muestra el SHA-256 del APK. No lee
+keystores ni contraseñas. Un certificado distinto, más de un firmante o una firma
+inválida terminan con código distinto de cero.
 
 ## 5. Calcular el hash y respaldar la copia exacta
 
@@ -191,6 +221,14 @@ y sourcemaps de esa compilación cuando sean necesarios para diagnosticarla.
 No adjuntar ni publicar automáticamente binarios privados. Cualquier excepción
 requiere autorización específica y verificación de visibilidad. No incluir tokens,
 contraseñas ni keystores en releases o paquetes. Respaldar las claves separadamente.
+
+**Estado de la firma de PILOTO:** los respaldos verificados están en
+`C:\BurritoBackup\Driver\signing` (keystore y `keystore.properties`) y
+`C:\BurritoBackup\Driver\releases` (APK `1.1.0` original, APK `1.2.0` y su hash).
+Están fuera del monorepo y sus hashes coinciden. También se creó un respaldo
+cifrado 7-Zip con AES-256 y se verificó su integridad. La subida a Google Drive
+no está confirmada; no debe registrarse como completada. No commitear keystores,
+contraseñas ni `keystore.properties`.
 
 ## 6. Crear el tag anotado y la GitHub Release
 
@@ -286,6 +324,8 @@ adb -s "$serial" shell dumpsys package com.burritodriverapp |
 Confirmar versión y probar acceso técnico, PIN, directorio mensual, bus operativo, INICIAR/publicación y DETENER en
 condiciones controladas antes del servicio. Registrar fecha, dispositivo sin
 datos sensibles, versiones previa/nueva y resultado. Compilar no acredita instalar.
+Una incompatibilidad de firma no se resuelve con `-r`: requiere el procedimiento
+puntual autorizado y, para las siguientes versiones, la misma clave (ver §4).
 
 ## 8. CENTRAL y PULSO
 
@@ -335,7 +375,9 @@ sustituye y el resultado de recuperación, sin mover tags ni reemplazar backups.
 
 - [ ] Alcance/canal acordados, condiciones revisadas y pruebas completadas.
 - [ ] Versión/código correctos; PR integrado y compilación desde su SHA exacto con árbol limpio.
-- [ ] Identidad/firma verificadas, advertencias revisadas y SHA-256 registrado.
+- [ ] Identidad/firma verificadas con el verificador correspondiente
+      (`scripts/verify-piloto-signature.ps1` para PILOTO), advertencias revisadas
+      y SHA-256 registrado.
 - [ ] Copia privada y respaldo coinciden; el tag anotado apunta al SHA compilado y GitHub Release registra la entrega.
 - [ ] Distribución realizada en el canal o ventana acordados; resultado comprobado.
 - [ ] Estado real fechado y recuperación registrada, si aplica.
@@ -362,6 +404,8 @@ Estado confirmado por el responsable del proyecto; esta consolidación no consul
 | Firebase | R11 publicada; asignaciones y cuentas individuales legadas y vehículos de prueba retirados. `EAP-439` es el vehículo operativo; `AHK-459` solo figura como antecedente de pruebas. |
 
 Las versiones declaradas se leen en `User/android/app/build.gradle` y `Driver/android/app/build.gradle`. Los cambios de implementación están registrados en `feat/piloto-operational-simplification`; **la integración en `main` sigue pendiente**. El historial de la rama identifica cambios de código, no el SHA exacto de una compilación ni los IDs, fechas o releases de publicación de esta entrega. Para el registro formal se aplica el procedimiento de §§3–8 con evidencia verificable.
+
+Con posterioridad, PILOTO pasó a `1.2.0 (3)` con la firma oficial descrita en §4 y la detención remota documentada en [tracking §8.9](../architecture/tracking.md#89-detención-remota-desde-central); la fila de la tabla conserva el estado de la simplificación.
 
 ## 13. Estado de El Burrito: personalización de perfil y apariencia
 

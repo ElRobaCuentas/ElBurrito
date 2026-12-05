@@ -14,6 +14,7 @@ import { COLORS } from '../shared/theme/colors';
 import { TYPOGRAPHY } from '../shared/theme/typography';
 import crashlytics from '@react-native-firebase/crashlytics';
 import type { PilotStart } from '../services/pilotTripAccess';
+import { receiveRemoteStop, type StopOutcome } from '../services/remoteStop';
 import { MonthlyDrivers } from './MonthlyDrivers';
 
 type Props = {
@@ -58,7 +59,16 @@ const trackingIntent = {
     run: null as {uid: string; busId: string} | null,
 };
 // Notifica solo a las pantallas montadas; las operaciones no retienen sus setters.
-const publishTrackingState = () => DeviceEventEmitter.emit('PRO_TRACKING_STATE');
+const publishTrackingState = () => {
+    DeviceEventEmitter.emit('PRO_TRACKING_STATE');
+    const receiver = remoteStopReceiver;
+    if (receiver && !isCurrentRun(receiver.generation)) {
+        remoteStopReceiver = null;
+        const generation = trackingIntent.generation;
+        receiver.close(() => trackingIntent.generation === generation &&
+            (trackingIntent.run === receiver.run || trackingIntent.run === null));
+    }
+};
 export const subscribeToTrackingState = (listener: () => void) => {
     const subscription = DeviceEventEmitter.addListener('PRO_TRACKING_STATE', listener);
     return () => subscription.remove();
@@ -68,6 +78,11 @@ export const isTrackingBusy = () => trackingIntent.shouldRun || trackingIntent.s
     trackingIntent.stopping !== null || trackingIntent.stopFailed || BackgroundJob.isRunning();
 const isCurrentRun = (generation: number) =>
     trackingIntent.shouldRun && trackingIntent.generation === generation;
+let remoteStopReceiver: {
+    generation: number;
+    run: NonNullable<typeof trackingIntent.run>;
+    close: ReturnType<typeof receiveRemoteStop>;
+} | null = null;
 
 interface LocationExecution {
     id: number;
@@ -270,6 +285,67 @@ const requestAllPermissions = async (): Promise<boolean> => {
     return true;
 };
 
+const stopProcess = async (): Promise<StopOutcome | undefined> => {
+    if (trackingIntent.stopping !== null) return;
+    // Una pulsación ya atendida no vuelve a emitir la parada remota pendiente.
+    if (!trackingIntent.shouldRun && !trackingIntent.stopFailed && !BackgroundJob.isRunning()) return;
+    // Capturar antes del primer await; el estado de la pantalla no decide qué bus detener.
+    const run = trackingIntent.run;
+    // Prioridad de DETENER: invalida antes del primer await, incluso permisos.
+    const generation = ++trackingIntent.generation;
+    trackingIntent.shouldRun = false;
+    trackingIntent.starting = null;
+    trackingIntent.restarting = null;
+    trackingIntent.stopping = generation;
+    publishTrackingState();
+    sendLog("Deteniendo proceso...");
+    disposeLocationExecution();
+    try {
+        try {
+            await runBackgroundTransition(() => BackgroundJob.stop());
+        } catch (e: any) {
+            trackingIntent.stopFailed = true;
+            publishTrackingState();
+            sendLog(`❌ PARADA LOCAL NO CONFIRMADA: ${e.message}. Reintenta DETENER.`, "error");
+            return {localStopped: false};
+        }
+        let publication: Promise<boolean> | null = null;
+        if (run) {
+            const label = `operación ${generation}, bus ${run.busId}`;
+            const reportRemote = (ok: boolean, error?: unknown) => {
+                const previous = trackingIntent.generation !== generation ? ' — operación anterior' : '';
+                sendLog(
+                    `${ok ? '✅ PARADA REMOTA CONFIRMADA' : '❌ PARADA REMOTA FALLIDA'} (${label})${previous}${error ? `: ${String(error)}` : ''}`,
+                    ok ? 'success' : 'error'
+                );
+            };
+            sendLog(`PARADA REMOTA PENDIENTE (${label}): solicitando isActive:false`);
+            try {
+                // Se invoca antes de liberar INICIAR. El ACK observa esta misma promesa.
+                publication = stopBusService(run.busId).then(
+                    ok => { reportRemote(ok); return ok; },
+                    error => { reportRemote(false, error); return false; }
+                );
+            } catch (error) {
+                reportRemote(false, error);
+                publication = Promise.resolve(false);
+            }
+        }
+        // Solo la parada local confirmada libera la identidad; el ACK remoto no la modifica.
+        trackingIntent.run = null;
+        trackingIntent.stopFailed = false;
+        trackingIntent.sending = false;
+        publishTrackingState();
+        sendLog("PARADA LOCAL COMPLETADA", "success");
+        return {localStopped: true, publication};
+    } finally {
+        if (trackingIntent.stopping === generation) {
+            trackingIntent.stopping = null;
+            publishTrackingState();
+        }
+    }
+};
+
 export const SendCoordinates = ({ technical }: Props) => {
     const [isSending, setIsSending] = useState(trackingIntent.sending);
     const [isStarting, setIsStarting] = useState(trackingIntent.starting !== null || trackingIntent.restarting !== null);
@@ -459,9 +535,19 @@ export const SendCoordinates = ({ technical }: Props) => {
                 }
                 if (result.offline) sendLog('Inicio sin conexión con la última placa verificada hoy.', 'warning');
                 // El parámetro histórico del servicio identifica al dispositivo, nunca al conductor visual.
-                trackingIntent.run = {uid, busId: result.busId};
+                const run = {uid, busId: result.busId};
+                trackingIntent.run = run;
                 sendLog("Iniciando servicio Android");
-                await startBackgroundJob(generation);
+                if (await startBackgroundJob(generation)) {
+                    // Solo INICIAR abre el canal. La recuperación reutiliza la generación.
+                    Promise.resolve().then(() => {
+                        const isCurrent = () => isCurrentRun(generation) && trackingIntent.run === run;
+                        if (isCurrent()) {
+                            const close = receiveRemoteStop({run, isCurrent, stop: stopProcess});
+                            remoteStopReceiver = {run, generation, close};
+                        }
+                    }).catch(() => {});
+                }
                 return;
             }
 
@@ -473,65 +559,6 @@ export const SendCoordinates = ({ technical }: Props) => {
         } finally {
             if (trackingIntent.starting === generation) {
                 trackingIntent.starting = null;
-                publishTrackingState();
-            }
-        }
-    };
-
-    const stopProcess = async () => {
-        if (trackingIntent.stopping !== null) return;
-        // Una pulsación ya atendida no vuelve a emitir la parada remota pendiente.
-        if (!trackingIntent.shouldRun && !trackingIntent.stopFailed && !BackgroundJob.isRunning()) return;
-        // Capturar antes del primer await; el estado de la pantalla no decide qué bus detener.
-        const run = trackingIntent.run;
-        // Prioridad de DETENER: invalida antes del primer await, incluso permisos.
-        const generation = ++trackingIntent.generation;
-        trackingIntent.shouldRun = false;
-        trackingIntent.starting = null;
-        trackingIntent.restarting = null;
-        trackingIntent.stopping = generation;
-        publishTrackingState();
-        sendLog("Deteniendo proceso...");
-        disposeLocationExecution();
-        try {
-            try {
-                await runBackgroundTransition(() => BackgroundJob.stop());
-            } catch (e: any) {
-                trackingIntent.stopFailed = true;
-                publishTrackingState();
-                sendLog(`❌ PARADA LOCAL NO CONFIRMADA: ${e.message}. Reintenta DETENER.`, "error");
-                return;
-            }
-            if (run) {
-                const label = `operación ${generation}, bus ${run.busId}`;
-                const reportRemote = (ok: boolean, error?: unknown) => {
-                    const previous = trackingIntent.generation !== generation ? ' — operación anterior' : '';
-                    sendLog(
-                        `${ok ? '✅ PARADA REMOTA CONFIRMADA' : '❌ PARADA REMOTA FALLIDA'} (${label})${previous}${error ? `: ${String(error)}` : ''}`,
-                        ok ? 'success' : 'error'
-                    );
-                };
-                sendLog(`PARADA REMOTA PENDIENTE (${label}): solicitando isActive:false`);
-                try {
-                    // Se invoca antes de liberar INICIAR. La confirmación no
-                    // participa del cierre local ni vuelve a escribir al terminar.
-                    stopBusService(run.busId).then(
-                        ok => reportRemote(ok),
-                        error => reportRemote(false, error)
-                    );
-                } catch (error) {
-                    reportRemote(false, error);
-                }
-            }
-            // Solo la parada local confirmada libera la identidad; el ACK remoto no la modifica.
-            trackingIntent.run = null;
-            trackingIntent.stopFailed = false;
-            trackingIntent.sending = false;
-            publishTrackingState();
-            sendLog("PARADA LOCAL COMPLETADA", "success");
-        } finally {
-            if (trackingIntent.stopping === generation) {
-                trackingIntent.stopping = null;
                 publishTrackingState();
             }
         }

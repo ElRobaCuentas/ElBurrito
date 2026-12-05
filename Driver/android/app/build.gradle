@@ -32,8 +32,8 @@ android {
         applicationId "com.burritodriverapp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.1.0"
+        versionCode 3
+        versionName "1.2.0"
         buildConfigField 'boolean', 'PILOT_LAB', "${pilotLab}"
         if (pilotLab) {
             applicationIdSuffix '.lab'

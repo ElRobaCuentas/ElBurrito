@@ -285,6 +285,26 @@ antiguos»; una consulta exitosa no rejuvenece una comprobación vieja. La
 advertencia significa que el estado y los incidentes guardados no confirman la
 situación actual.
 
+### Detención remota
+
+Las tarjetas de recorrido activo —según la última comprobación de PULSO— ofrecen
+«Detener recorrido» cuando la sesión es administrativa. La acción se habilita
+solo con conexión, reloj de servidor disponible, `target.available:true` en
+`/pilotoStop/{busId}` y sin una orden vigente. El diálogo advierte que la orden
+vence a los 90 s.
+
+- La escritura usa REST y conserva la identidad del recorrido confirmada en el
+  diálogo; no usa la cola offline del SDK.
+- La interfaz informa el envío, la espera, el vencimiento y el `ack` de PILOTO.
+  Un cambio de `runId`/`pilotUid` descarta el intento anterior; un `ack` tardío
+  se aplica si coincide con la orden.
+- `target.available:true` no prueba que el proceso de PILOTO siga vivo; ver
+  [tracking §9.7](tracking.md#97-detención-remota).
+- El contrato del canal está en [esquema §4](firebase-schema.md#4-nodos-de-administración).
+
+La corrección de estados de confirmación de CENTRAL se publicó en producción
+(commit `a11028e`) y la suite final de PULSO quedó en 40/40.
+
 ## 8. Operación en producción
 
 ### Configuración y control
@@ -418,6 +438,9 @@ horas ni una medición independiente del intervalo exacto de refresco en producc
   CENTRAL no significa comprobación nueva ni estado actual confirmado.
 
 Son límites de diseño y observabilidad, no fallos encontrados en las ocho pruebas.
+
+La detención remota agrega sus propios límites de presencia y confirmación; ver
+[tracking §9.7](tracking.md#97-detención-remota).
 
 ### Capacidades no implementadas y posibilidades posteriores
 
