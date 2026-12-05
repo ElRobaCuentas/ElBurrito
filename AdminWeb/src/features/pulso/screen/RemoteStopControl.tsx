@@ -71,7 +71,9 @@ export function RemoteStopControl({ busId, active, now, retain }: {
   useEffect(() => {
     if (!channel) return;
     setAttempt(previous => {
-      if (!previous || previous.ack) return previous;
+      if (!previous) return previous;
+      if (channel.target && !sameStopTarget(previous.order, channel.target)) return null;
+      if (previous.ack) return previous;
       const ack = matchingAck(previous.order, channel.ack);
       const stored = channel.request?.commandId === previous.order.commandId && sameStopTarget(channel.request, previous.order);
       return ack || (!previous.accepted && stored) ? { ...previous, accepted: true, ack } : previous;
@@ -79,9 +81,10 @@ export function RemoteStopControl({ busId, active, now, retain }: {
   }, [channel, attempt?.order]);
 
   const target = channel?.target;
+  const currentAttempt = attempt && (!target || sameStopTarget(attempt.order, target)) ? attempt : null;
   const serverNow = now + (offset ?? 0);
   const held = !!(channel && target && pendingStop(channel, target, serverNow));
-  const localHold = !!(attempt && target && sameStopTarget(attempt.order, target) && attempt.order.expiresAt > serverNow);
+  const localHold = !!(currentAttempt && target && currentAttempt.order.expiresAt > serverNow);
   const ready = !!(uid && active && connected && offset !== null && target?.available && !held && !localHold && !busy);
 
   async function confirm() {
@@ -115,12 +118,12 @@ export function RemoteStopControl({ busId, active, now, retain }: {
     else setFeedback(result.kind);
   }
 
-  const tracked = attempt?.order ?? (target && channel?.request && sameStopTarget(channel.request, target) ? channel.request : null);
-  const ack = attempt?.ack ?? (tracked ? matchingAck(tracked, channel?.ack ?? null) : null);
+  const tracked = currentAttempt?.order ?? (target && channel?.request && sameStopTarget(channel.request, target) ? channel.request : null);
+  const ack = currentAttempt?.ack ?? (tracked ? matchingAck(tracked, channel?.ack ?? null) : null);
   const status = busy ? 'Enviando orden…' : ack ? messages[ack] : tracked
     ? tracked.expiresAt <= serverNow
-      ? 'Orden vencida · Sin confirmación. No se conoce el estado del servicio.'
-      : attempt && !attempt.accepted
+      ? 'Orden vencida · El plazo de ejecución terminó sin confirmación. Aún puede llegar una confirmación tardía.'
+      : currentAttempt && !currentAttempt.accepted
         ? 'No se pudo confirmar el envío. Se espera la respuesta de PILOTO.'
         : 'Orden enviada · Esperando confirmación de PILOTO.'
     : null;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import { createServer } from 'vite';
 import { startBrowser } from './pulsoBrowser.ts';
 
@@ -85,7 +85,12 @@ before(async () => {
   const address = vite.httpServer?.address();
   assert.ok(address && typeof address !== 'string');
   browser = await startBrowser();
+});
+beforeEach(async () => {
+  const address = vite.httpServer?.address();
+  assert.ok(address && typeof address !== 'string');
   await browser.send('Page.navigate', { url: `http://127.0.0.1:${address.port}/remote-stop-test` });
+  await shows('Sin destinatario disponible para detención remota.');
 });
 after(async () => { await browser?.close(); await vite?.close(); });
 
@@ -110,11 +115,11 @@ test('la tarjeta exige confirmar, retiene el resultado al desaparecer e ignora A
   await shows('Orden enviada · Esperando confirmación de PILOTO.');
   await browser.waitFor(`${button('Detener recorrido')}?.disabled === true`);
   assert.equal(await browser.evaluate('window.stopTest.writes.length'), 1);
-  await browser.evaluate(`window.stopTest.publish({target: window.stopTest.target,
+  await browser.evaluate(`window.stopTest.publish({target: {...window.stopTest.target, runId: 'B'.repeat(20)},
     ack: { ...window.stopTest.writes[0], commandId: 'Z'.repeat(20), status: 'confirmed', recordedAt: Date.now() }})`);
   await shows('Orden enviada · Esperando confirmación de PILOTO.');
   await browser.evaluate('window.stopTest.advance(90001)');
-  await shows('Orden vencida · Sin confirmación.');
+  await shows('Orden vencida · El plazo de ejecución terminó sin confirmación. Aún puede llegar una confirmación tardía.');
 
   await browser.evaluate('window.stopTest.hide()');
   await click('Actualizar');
@@ -126,3 +131,32 @@ test('la tarjeta exige confirmar, retiene el resultado al desaparecer e ignora A
   await shows('Canal privado de Firebase no disponible.');
   await shows('Parada ejecutada por PILOTO · Firebase confirmado.');
 });
+
+for (const [field, value] of [['runId', 'B'.repeat(20)], ['pilotUid', 'otro-piloto']]) {
+  test(`conserva la confirmación al quedar inactivo y la elimina cuando cambia ${field}`, async () => {
+    const confirmation = 'Parada ejecutada por PILOTO · Firebase confirmado.';
+    await browser.evaluate('window.stopTest.publish({target: window.stopTest.target})');
+    await browser.waitFor(`${button('Detener recorrido')}?.disabled === false`);
+    await click('Detener recorrido');
+    await click('Enviar orden de detención');
+    await shows('Orden enviada · Esperando confirmación de PILOTO.');
+    await browser.evaluate(`{
+      const order = window.stopTest.writes[0];
+      window.stopTest.confirmed = {target: {...window.stopTest.target, available: false}, request: order,
+        ack: {...order, status: 'confirmed', recordedAt: Date.now()}};
+      window.stopTest.publish(window.stopTest.confirmed);
+      window.stopTest.hide();
+    }`);
+    await click('Actualizar');
+    await shows('Detención remota · BUS-01');
+    await shows(confirmation);
+
+    const showsConfirmation = `document.body.innerText.includes(${JSON.stringify(confirmation)})`;
+    await browser.evaluate(`window.stopTest.publish({...window.stopTest.confirmed,
+      target: {...window.stopTest.target, [${JSON.stringify(field)}]: ${JSON.stringify(value)}}})`);
+    await browser.waitFor(`!${showsConfirmation}`);
+    await browser.evaluate('window.stopTest.deny()');
+    await browser.waitFor('!document.querySelector(".pulso-technical")');
+    assert.equal(await browser.evaluate(showsConfirmation), false);
+  });
+}
