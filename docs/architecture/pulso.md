@@ -13,9 +13,13 @@ GPS de PILOTO ni una herramienta de diagnóstico integral del teléfono.
 
 **Estado vigente:** monitor por servicio, publicado y validado en producción según el responsable (ver [estado de entrega](../engineering/versioning-and-releases.md#12-estado-de-la-simplificación-operativa)). La validación del modelo anterior sobre `AHK-459`, vehículo de prueba ya retirado, queda en §8–9 como evidencia histórica. Esto no acredita el cierre del MVP general.
 
-El historial de recorridos (ADR-033) está implementado y validado localmente;
-su migración `0005`, el Worker que lo escribe y la tarjeta de CENTRAL no están
-publicados. §6–8 describen ese comportamiento y distinguen lo pendiente.
+El historial de recorridos (ADR-033) está implementado, publicado y validado en
+producción el **05/12/2026**: la migración `0005` está aplicada en
+`pulso-memory-production`, y el Worker que la escribe y la tarjeta de CENTRAL
+están publicados. La recuperación histórica puntual se ejecutó sobre 20
+recorridos de `EAP-439` con autorización expresa; no es un backfill. §6–8
+describen el comportamiento y la evidencia de esa entrega. El registro formal
+está en [entrega del historial](../engineering/versioning-and-releases.md#14-historial-de-recorridos-de-pulso).
 
 Esta es la referencia de funcionamiento, alcance y validación. La integración
 general vive en [ARCHITECTURE §3.2](overview.md#32-pulso-monitor-de-seguimiento),
@@ -407,37 +411,65 @@ publicación y verificación pertenece al
 
 ### Historial de recorridos: publicación y recuperación puntual
 
-La migración `0005` es aditiva y debe aplicarse antes de publicar el Worker que
+La migración `0005` es aditiva y se aplicó antes de publicar el Worker que
 escribe `tracking_trips`. Un Worker anterior a `0005` ignora esa tabla; por eso
-la migración puede aplicarse con la versión vigente todavía activa, sin perder
-estado ni observaciones. La publicación del Worker va antes que la de CENTRAL.
+la migración pudo aplicarse con la versión vigente todavía activa, sin perder
+estado ni observaciones. La publicación del Worker fue antes que la de CENTRAL.
 La decisión y sus alternativas están en [ADR-033](../adr/adr-033.md).
 
-Orden para la primera entrega con historial:
+**Entrega del 05/12/2026, publicada y validada.** SHA fuente oficial
+`9ce9fe41f0f043462298abe8c6f21dbfe0fc7d8a` (PR #12 integrado en `main`). Orden
+ejecutado:
 
 1. Aplicar `0005` en `pulso-memory-production` y verificar integridad.
-2. Ejecutar, si está autorizada, la recuperación puntual del recorrido ya
-   cerrado. La inserción es compatible con el Worker anterior porque solo agrega
-   una fila cerrada.
+2. Ejecutar la recuperación puntual autorizada de `EAP-439`. La inserción era
+   compatible con el Worker anterior porque solo agrega filas cerradas.
 3. Desplegar el Worker y confirmar que el cron persiste comprobaciones nuevas y
-   que `GET /api/pulso` devuelve el recorrido.
+   que `GET /api/pulso` devuelve los recorridos.
 4. Publicar CENTRAL y verificar la tarjeta «Historial de recorridos».
 
-La recuperación es una excepción única, no un backfill. El procedimiento
-detallado, con sus comandos, vive en el
-[README de CENTRAL](../../AdminWeb/README.md#recuperación-puntual-del-recorrido-eap-439).
-Reglas:
+Evidencia de producción:
 
-- Solo el recorrido del bus `EAP-439` iniciado el martes 1/12/2026 a las
-  17:02:12 (`America/Lima`). El timestamp exacto en milisegundos se proporciona
-  antes de ejecutar.
+| Componente | Evidencia registrada |
+|------------|----------------------|
+| D1 `pulso-memory-production` | `0005_tracking_trips.sql` aplicada; sin migraciones pendientes; `PRAGMA quick_check` correcto. Conservados `tracking_state` (2), `tracking_observations` (13474), `tracking_incidents` (5) y `service_checks` (1). |
+| Worker `pulso-monitor` | `https://pulso-monitor.elburrito.workers.dev`, Version ID `736051cf-bd4d-4d72-a0f2-f8b7ec41c4f5`; cron cada minuto conservado; ejecuciones consecutivas correctas; `OPTIONS` y `GET /api/pulso` correctos desde CENTRAL. Deployment ID no proporcionado. |
+| CENTRAL / Hosting `burritounmsm` | `https://burritounmsm.web.app/pulso`; publicación y visualización del historial, filtros, totales diarios y clasificación confirmadas por el responsable. Version ID y Release ID de Hosting no proporcionados. |
+| Validación automatizada | Worker 146/146; CENTRAL 43/43; integración API 6/6; integración de pantalla 9/9; `typecheck`, `lint` y `build` aprobados; compatibilidad con detención remota validada localmente. |
+| Estado final en D1 | `origin=reconstructed`: 20; `origin=observed`: 1; total 21 recorridos. Visualización posterior confirmada por el responsable. |
+
+No se confunde el Version ID del Worker con un Deployment ID ni se inventan los
+identificadores de Hosting no proporcionados.
+
+La prueba automática en producción del 05/12/2026 registró un recorrido de
+`EAP-439` iniciado a las 13:01:12 y cerrado a las 13:05:11 (3 min 59 s,
+`Muy corto`), con 0 incidentes asociados; el registro y el cierre automático se
+visualizaron en CENTRAL.
+
+La recuperación histórica usó un respaldo privado de 3395 observaciones
+originales e identificó 21 períodos cerrados. Se excluyó el período del 28/11 por
+evidencia insuficiente de su inicio. Primero se recuperó el recorrido
+originalmente autorizado del 01/12 (17:02:12–21:29:12); después, con autorización
+expresa del responsable, se recuperaron los otros 19 mediante el mismo script
+existente. Todas las inserciones se basaron en timestamps y `check_id` originales
+y en las comprobaciones del script contra D1, sin duplicados. El total histórico
+aproximado es de 56 h 13 min de actividad declarada, no de circulación efectiva.
+No se implementó un sistema general de backfill.
+
+Reglas de la recuperación (histórico ejecutado y límites reutilizables):
+
+- Solo el bus `EAP-439`. La ampliación de 1 a 20 recorridos fue una excepción
+  puntual autorizada expresamente, no un cambio de alcance ni un backfill.
 - El script `monitor/worker/scripts/reconstruct-trip.ts` solo genera SQL; no
   abre D1 ni ejecuta Wrangler. Exige un único candidato con observación inicial
   `ok`/activa, límites observados y observaciones contiguas.
 - La inserción usa `origin='reconstructed'`, conserva los `check_id` reales y es
   idempotente por `(source_key, bus_id, started_at)`. Si la evidencia es
   insuficiente o ambigua, no inserta.
-- No se recuperan otros recorridos, pruebas ni días anteriores.
+- El procedimiento reutilizable, con sus comandos, vive en el
+  [README de CENTRAL](../../AdminWeb/README.md#recuperación-puntual-del-recorrido-eap-439).
+  Cada nueva recuperación requiere autorización y evidencia verificable; no se
+  recuperan pruebas ni días sin evidencia.
 
 Un rollback que pierda el cierre deja la fila sin `ended_at`; no se le inventa
 una hora. Al abrir un período posterior, el batch la marca `superseded=1` y el
