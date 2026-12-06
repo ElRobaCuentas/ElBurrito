@@ -94,6 +94,90 @@ medición.
 
 ---
 
+## 2026-12-05 — T04: Aislamiento operativo y experimental
+
+### Objetivo
+
+Implementar la configuración, las validaciones y el contrato de sesiones que
+separan las futuras recopilaciones operativas de las experimentales.
+
+### Hipótesis de diseño
+
+Si el modo, la fuente, la clasificación y el almacenamiento se validan y
+congelan antes de abrir una sesión, una sesión experimental no puede alcanzar
+producción ni el archivo operativo. Esta hipótesis se comprueba con pruebas
+unitarias, no con datos reales.
+
+### Problema y decisiones
+
+- **Contaminación:** mezclar datos experimentales con operativos invalidaría
+  cualquier aprendizaje productivo. Un desplazamiento personal, una simulación
+  o una prueba controlada no representan la operación real del Burrito.
+- **Separación:** cada modo tiene una única fuente y un único archivo. Las
+  sesiones operativas usan RTDB de producción y `data/operativo.db`; las
+  experimentales usan FirebaseLab y `data/experimental.db`.
+- **Reutilización:** se aprovecha FirebaseLab (`demo-el-burrito-i03i04`,
+  emulador RTDB `127.0.0.1:9000`) y la variante `pilotLab` de PILOTO como
+  referencia, sin modificarlos.
+- **Sin fallback:** si falta o no coincide la configuración experimental, se
+  rechaza la ejecución; no se conecta a producción.
+- **Solo lectura:** el contrato fija `read_only=True` y la ruta
+  `/ubicacion_buses`; no se implementaron clientes HTTP.
+- **Elegibilidad:** el estado inicial es `pendiente`. Solo una sesión operativa
+  `aceptada` es elegible para entrenamiento; una experimental nunca lo es.
+- **Ubicación:** la configuración y el contrato viven en el paquete `crono/`,
+  separados de `collector/` y `storage/`.
+
+### Actividades
+
+- Inspección de `Crono/`, `FirebaseLab/README.md`, `FirebaseLab/firebase.json`,
+  el contrato `/ubicacion_buses` y la configuración `pilotLab` de PILOTO.
+- Creación de `crono/config.py`, `crono/session.py` y `crono/__init__.py`.
+- Implementación de las reglas R01–R08 y del contrato de sesiones.
+- Redacción de 28 pruebas unitarias con `unittest`.
+- Actualización de este registro y del `README.md`.
+
+### Duración registrada
+
+No registrada para la tarea. La última ejecución de la suite informó 0.042 s;
+ese valor mide solo las pruebas, no la sesión de trabajo.
+
+### Evidencias
+
+- Comando: `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`.
+- Resultado: `Ran 28 tests in 0.042s` y `OK`.
+- Sin bases SQLite creadas, sin conexiones de red y sin dependencias externas.
+- `git diff --check` sin errores.
+
+### Resultados
+
+- Modos operativo y experimental definidos y mutuamente excluyentes.
+- Fuentes, endpoints, namespace, puerto y almacenamiento validados.
+- Configuración inmutable y sin fallback automático.
+- Elegibilidad de entrenamiento restringida a sesiones operativas aceptadas.
+
+### Limitaciones
+
+- El recopilador todavía no existe; que use `RunConfig` es una garantía
+  pendiente.
+- SQLite no está implementado; la separación física de bases es una garantía
+  pendiente.
+- La elegibilidad no se persiste ni se aplica todavía en un pipeline de
+  entrenamiento.
+- Las reglas de Firebase no se modificaron; el aislamiento de lectura depende de
+  la futura implementación del cliente.
+- El endpoint productivo se tomó de la configuración documentada del
+  repositorio; no se verificó contra un servicio en vivo.
+
+### Pendientes
+
+- T05: almacenamiento SQLite, sin iniciar.
+- Integrar `RunConfig` en el futuro recopilador.
+- Definir la persistencia y aprobación administrativa de sesiones.
+- Aplicar la elegibilidad en el pipeline de entrenamiento.
+
+---
+
 ## Plantilla de entrada
 
 Copiar esta plantilla para cada nueva entrada y completar solo lo que

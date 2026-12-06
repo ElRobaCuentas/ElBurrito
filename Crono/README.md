@@ -40,10 +40,11 @@ comparten responsabilidades, almacenamiento ni ciclo de vida.
 
 | Directorio | Responsabilidad | Estado |
 |------------|-----------------|--------|
+| `crono/` | Configuración validada, fuentes y contrato de sesiones | Implementado |
 | `collector/` | Recopilación de telemetría para experimentación | Pendiente |
 | `storage/` | Persistencia local de observaciones y resultados | Pendiente |
-| `tests/` | Pruebas automatizadas del subsistema | Estructura creada |
-| `docs/` | Documentación e investigación | Bitácora creada |
+| `tests/` | Pruebas de configuración y contrato de sesiones | Implementado |
+| `docs/` | Documentación e investigación | README y bitácora |
 | `data/` | Datos locales de trabajo, excluidos de Git | Estructura creada |
 
 ## Arquitectura conceptual
@@ -69,15 +70,95 @@ Telemetría histórica + datos en tiempo real
 - **Pendiente:** diseñar las variables, el almacenamiento, el método de
   aprendizaje y la validación experimental.
 
+## Modos de ejecución y aislamiento (T04)
+
+CRONO exige una selección explícita de modo. No existe un modo predeterminado ni
+un fallback automático entre entornos.
+
+| Modo | Fuente | Almacenamiento previsto | Clasificación |
+|------|--------|-------------------------|---------------|
+| Operativo | RTDB de producción | `data/operativo.db` | Operativa |
+| Experimental | FirebaseLab local | `data/experimental.db` | Experimental |
+
+### Fuentes verificadas
+
+- Producción: `https://burritounmsm-default-rtdb.firebaseio.com`, namespace
+  `burritounmsm-default-rtdb` (tomado de `AdminWeb/README.md`).
+- Experimental: `https://demo-el-burrito-i03i04.firebaseio.com`, namespace
+  `demo-el-burrito-i03i04`, emulador RTDB `127.0.0.1:9000` (tomado de
+  `FirebaseLab/firebase.json` y `Driver/android/app/build.gradle` con
+  `pilotLab`).
+
+Ambos modos leen exclusivamente `/ubicacion_buses`. En esta etapa no se abren
+conexiones ni se usan credenciales.
+
+### Reglas implementadas
+
+| Regla | Implementación |
+|-------|----------------|
+| R01 | `resolve_config()` exige el modo como argumento obligatorio. |
+| R02 | `None`, cadena vacía o modo desconocido se rechazan; no hay valor por defecto. |
+| R03 | Cada modo deriva su único archivo de almacenamiento canónico. |
+| R04 | Fuente, namespace, endpoint, puerto, clasificación y almacenamiento deben coincidir con el modo. |
+| R05 | `RunConfig` y `SourceIdentity` son `dataclass(frozen=True)`. |
+| R06 | `read_only=True` y ruta de lectura fija `/ubicacion_buses`; no hay clientes de escritura ni HTTP. |
+| R07 | Solo una sesión operativa con estado `aceptada` es elegible para entrenamiento. |
+| R08 | `fallback_allowed=False`; una fuente experimental nunca se sustituye por producción. |
+
+Las rutas se resuelven desde la ubicación del paquete, no desde el directorio de
+ejecución. Las rutas equivalentes se normalizan y se comparan contra el destino
+canónico; un intento de apuntar al archivo del otro modo se rechaza.
+
+### Uso mínimo
+
+```python
+from crono import resolve_config
+
+config = resolve_config("operativo")  # o "experimental"
+```
+
+`resolve_config()` sin argumento, con `None` o con un modo desconocido falla; no
+hay valor por defecto.
+
+### Contrato de sesiones
+
+`CollectionSession` identifica una futura sesión con identificador, modo,
+fuente, inicio con zona horaria, clasificación y estado de validación. El estado
+inicial es `pendiente`. La elegibilidad para entrenamiento productivo se calcula
+así:
+
+| Modo | Estado | Elegible |
+|------|--------|----------|
+| Operativo | `pendiente` | No |
+| Operativo | `aceptada` | Sí |
+| Operativo | `excluida` | No |
+| Experimental | Cualquiera | No |
+
+### Ubicación de los módulos
+
+La configuración y el contrato de sesiones viven en el paquete `crono/`, no en
+`collector/` ni en `storage/`. Son reglas transversales que deben validarse
+antes de cualquier recopilación o persistencia; separarlas evita que la futura
+lógica de recopilación controle su propio aislamiento.
+
+### Garantías y límites de T04
+
+- **Comprobado por código:** validación de modo, fuente, endpoint, namespace,
+  puerto, almacenamiento, inmutabilidad y elegibilidad.
+- **Pendiente:** que el recopilador use obligatoriamente `RunConfig`, que SQLite
+  separe físicamente ambas bases, que las reglas de Firebase restrinjan la
+  lectura y que el pipeline de entrenamiento aplique la elegibilidad.
+
 ## Estado actual del desarrollo
 
-Esta etapa establece únicamente las bases estructurales, técnicas y
-documentales.
+T04 cierra la configuración y las validaciones de aislamiento. Todavía no existe
+recopilación ni persistencia real.
 
-- **Implementado:** estructura de directorios, entorno virtual, metadatos del
-  proyecto, exclusión de Git y documentación inicial.
-- **No implementado:** recopilador, almacenamiento de telemetría, base SQLite y
-  modelo predictivo.
+- **Implementado:** estructura de directorios, entorno virtual, metadatos,
+  exclusión de Git, documentación, modos operativo/experimental, validación de
+  fuentes y almacenamiento, contrato de sesiones y pruebas unitarias.
+- **No implementado:** recopilador, almacenamiento SQLite, telemetría y modelo
+  predictivo.
 - **No instalado:** ninguna dependencia externa. El proyecto usa solo la
   biblioteca estándar de Python.
 
@@ -117,6 +198,16 @@ Si PowerShell bloquea la activación, ejecutar una vez en la sesión actual:
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
+
+## Pruebas
+
+Desde `Crono/`:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Las pruebas no requieren Firebase, emuladores ni conexión de red.
 
 ## Documentación
 
