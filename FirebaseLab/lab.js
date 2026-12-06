@@ -9,6 +9,8 @@ export const ROOT = path.dirname(fileURLToPath(import.meta.url));
 export const PROJECT_ID = 'demo-el-burrito-i03i04';
 export const HOST = '127.0.0.1';
 const PORTS = { auth: 9099, database: 9000, hub: 4400, logging: 4500 };
+const ownedLabs = new WeakSet();
+export const isOwnedLabProcess = child => ownedLabs.has(child);
 export const DATABASE_URL = `http://${HOST}:${PORTS.database}/?ns=${PROJECT_ID}`;
 export const PILOTO_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-piloto.rules.json');
 export const R01_RULES_FILE = path.join(ROOT, 'rules', 'i03-i04-t03-r01-piloto.rules.json');
@@ -114,8 +116,8 @@ async function requireFreePorts() {
 }
 
 async function main(mode) {
-  assert.ok(['test', 'integration', 'all', 'emulators', 'b2', 't04', 't04-test', 'r02', 'r02-test', 'r03', 'r03-test', 't01-test'].includes(mode),
-    'Uso: node lab.js test|integration|all|emulators|b2|t04|t04-test|r02|r02-test|r03|r03-test|t01-test');
+  assert.ok(['test', 'integration', 'all', 'emulators', 'b2', 't04', 't04-test', 'r02', 'r02-test', 'r03', 'r03-test', 't01-test', 't07-b'].includes(mode),
+    'Uso: node lab.js test|integration|all|emulators|b2|t04|t04-test|r02|r02-test|r03|r03-test|t01-test|t07-b');
   const config = await loadConfiguration();
   await requireFreePorts();
   const javaHome = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Android', 'Android Studio', 'jbr');
@@ -135,7 +137,7 @@ async function main(mode) {
     FIREBASE_EMULATORS_PATH: path.join(ROOT, '.cache', 'emulators'),
     FIREBASE_CLI_DISABLE_MOTD: '1',
   };
-  const isInteractive = ['emulators', 'b2', 't04', 'r02', 'r03'].includes(mode);
+  const isInteractive = ['emulators', 'b2', 't04', 'r02', 'r03', 't07-b'].includes(mode);
   const args = [cli, isInteractive ? 'emulators:start' : 'emulators:exec',
     '--project', PROJECT_ID, '--config', path.join(ROOT, 'firebase.json'),
     '--only', 'auth,database', '--non-interactive'];
@@ -144,22 +146,41 @@ async function main(mode) {
   else if (!isInteractive) args.push(`node --test --test-concurrency=1 --test-timeout=30000 ${TEST_FILES[mode]}`);
   console.log(`Laboratorio: ${PROJECT_ID}; Auth ${HOST}:9099; RTDB ${HOST}:9000; Java 21; CLI ${cliPackage.version}; modo ${mode}`);
   const child = spawn(process.execPath, args, { cwd: ROOT, env, stdio: 'inherit' });
+  if (mode === 't07-b') ownedLabs.add(child);
   // Ctrl+C llega también a la CLI en la consola; dejarla cerrar sus emuladores.
   const onInterrupt = () => {};
   process.on('SIGINT', onInterrupt);
   try {
     if (isInteractive && mode !== 'emulators') {
-      await waitForEmulators(config);
-      console.log(`${mode.toUpperCase()}: emuladores listos; cargando candidata y datos ficticios.`);
-      const seedArgs = mode === 'r02' || mode === 'r03'
-        ? [path.join(ROOT, 't04-seed.js'), mode]
-        : [path.join(ROOT, `${mode}-seed.js`)];
-      const seed = spawnSync(process.execPath, seedArgs, {
-        cwd: ROOT, env, stdio: 'inherit',
-      });
-      if (seed.status !== 0) {
-        child.kill('SIGINT');
-        throw new Error(`La carga de datos ${mode.toUpperCase()} falló con código ${seed.status}.`);
+      if (mode === 't07-b') {
+        try {
+          await waitForEmulators(config);
+          console.log('T07-B: emuladores listos; comprobando y cargando datos ficticios.');
+          const {seedDedicatedLab} = await import('../Crono/tests/t07_b_seed.mjs');
+          await seedDedicatedLab(child, config);
+        } catch (error) {
+          // En Windows una señal de Node no termina el subproceso Java del emulador.
+          if (process.platform === 'win32') {
+            const stopped = spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']);
+            if (stopped.status !== 0) console.error('No se pudo detener el árbol del laboratorio.');
+          } else {
+            child.kill('SIGINT');
+          }
+          throw error;
+        }
+      } else {
+        await waitForEmulators(config);
+        console.log(`${mode.toUpperCase()}: emuladores listos; cargando candidata y datos ficticios.`);
+        const seedArgs = mode === 'r02' || mode === 'r03'
+          ? [path.join(ROOT, 't04-seed.js'), mode]
+          : [path.join(ROOT, `${mode}-seed.js`)];
+        const seed = spawnSync(process.execPath, seedArgs, {
+          cwd: ROOT, env, stdio: 'inherit',
+        });
+        if (seed.status !== 0) {
+          child.kill('SIGINT');
+          throw new Error(`La carga de datos ${mode.toUpperCase()} falló con código ${seed.status}.`);
+        }
       }
     }
     process.exitCode = await new Promise((resolve, reject) => {

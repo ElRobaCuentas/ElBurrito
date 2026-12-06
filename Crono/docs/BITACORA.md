@@ -701,6 +701,88 @@ cuyo impacto sobre posibles bases preexistentes sigue siendo desconocido.
 
 ---
 
+## 2026-12-06 — T07-B: Validación experimental con GPS físico
+
+### Objetivo y preparación
+
+Validar el recorrido completo desde PILOTO en un Samsung Galaxy A20s físico
+hasta FirebaseLab, el stream SSE de CRONO y SQLite experimental, sin usar
+Firebase de producción. Se usó PILOTO Lab USB con cuenta técnica ficticia,
+bus `CRONO-GPS-01` y el proyecto `demo-el-burrito-i03i04`. El teléfono
+alcanzó Auth y RTDB mediante `adb reverse`; Metro se mantuvo disponible por
+USB. El procedimiento reproducible vigente, actualizado tras T07-B-R01, está
+en [PILOTO](../../Driver/README.md#procedimiento-experimental-usb) y el fixture
+en [FirebaseLab](../../FirebaseLab/README.md#escenario-t07-b-para-crono).
+
+La preparación original de T07-B.1 precedió a la protección T07-B-R01: el
+modo dedicado actual no se usó retroactivamente en aquella prueba física.
+El seed no generó publicaciones GPS; el seguimiento fue iniciado y detenido
+por el responsable. La variante de emulador Android y la USB comparten paquete
+lab y pueden conservar sesión y PIN al sustituirse; la app operativa tiene
+otro identificador.
+
+### Resultados observados
+
+La sesión `experimental-20261206T132404713614Z-a49ce953` persistió **180
+observaciones: 179 activas y una detención**. Los 178 intervalos entre
+publicaciones activas tuvieron mínimo **0,507 s**, mediana **4,002 s** y máximo
+**16,023 s**. Durante el tramo muestreado con pantalla apagada se observaron
+**21 activas nuevas**; esa evidencia procede de la supervisión, ya que SQLite
+no registra el estado de pantalla. La detención coincidió con el estado final
+de FirebaseLab y con la última fila inactiva de SQLite; conservó el timestamp
+de la última activa. No se publican coordenadas privadas.
+
+| Medida | Resultado |
+|--------|-----------|
+| Inicio y cierre de sesión | 13:24:04,713 a 14:21:54,181 UTC; **57 min 49,468 s** |
+| Primera a última publicación activa | 13:58:26,616 a 14:15:31,277 UTC; **17 min 04,661 s** |
+| Recepción de la detención | 14:15:34,451 UTC |
+| Interrupción SSE posterior | 14:21:08,930 UTC; sin recuperación antes del cierre |
+
+Durante la ventana supervisada no se registró interrupción ni reconexión. La
+interrupción posterior ocurrió 5 min 34,479 s después de recibida la detención;
+el resumen final registra una interrupción y ninguna recuperación. El motivo de
+cierre `interrupted` corresponde al manejo de `KeyboardInterrupt`; no se
+determinó la causa concreta del corte SSE ni quién inició la interrupción.
+
+### Cierre y verificación independiente T07-B.3
+
+La inspección de `data/experimental.db` en solo lectura informó
+`integrity_check=ok` y cero violaciones de claves foráneas. Se comprobó
+`ended_at`, `session_closed` y `session_summary`: 180 inserciones, cero
+duplicados y cero inválidas. La sesión quedó `pendiente`; por ser experimental
+no es elegible para entrenamiento productivo. El predicado persistido también
+exige modo operativo, aceptación y cierre para sesiones elegibles.
+
+La revisión independiente confirmó la separación declarada de endpoints y la
+configuración del APK Lab USB existente. No certificó un APK operativo nuevo ni
+la detención remota de punta a punta durante esta prueba. Un nuevo APK operativo
+deberá verificarse antes de distribuirlo; esto no bloquea T08.
+
+### Protección del escenario T07-B-R01
+
+El hallazgo de aislamiento del seed se corrigió vinculando la preparación al
+proceso dedicado de FirebaseLab y comprobando antes de escribir el PID del hub,
+endpoints, ausencia de cuentas y tenants, RTDB vacía y reglas iniciales. El
+preflight no es una transacción frente a otros procesos locales concurrentes.
+Pasaron **12/12 pruebas focalizadas** con respuestas simuladas; también se
+verificó una preparación real satisfactoria en emuladores locales temporales,
+con GPS inicialmente vacío. El comando de las pruebas es
+`node --test Crono/tests/t07_b_seed.test.mjs`, desde la raíz.
+
+### Limitaciones y pendientes
+
+- T07-B valida un dispositivo y una sesión experimental, no la recopilación
+  operativa, la continuidad universal en segundo plano ni todos los dispositivos.
+- La base local no está cifrada y contiene ubicaciones sensibles; no compartir
+  coordenadas privadas ni tratar estos datos como entrenamiento productivo.
+- RTDB conserva solo el último estado; una interrupción puede perder
+  publicaciones y un snapshot no reconstruye el historial faltante.
+- T08 permanece pendiente y requiere su propia autorización; la aprobación de
+  T07-B no implica conectarse a producción ni iniciar esa fase.
+
+---
+
 ## Plantilla de entrada
 
 Copiar esta plantilla para cada nueva entrada y completar solo lo que

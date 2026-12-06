@@ -14,11 +14,12 @@ llegada más realistas, considerando las condiciones variables del tránsito.
 ## Relación con el Ecosistema El Burrito
 
 CRONO vive en el directorio `Crono/` del monorepo, pero es un subsistema con
-ciclo, dependencias y despliegue propios. Su existencia no modifica el
-comportamiento de User, Driver, AdminWeb, PULSO ni FirebaseLab.
+ciclo, dependencias y despliegue propios. T07-B incorpora un escenario local en
+FirebaseLab y una variante experimental de PILOTO para validar el recopilador;
+esto no constituye una integración operativa con los demás productos.
 
-- **Acordado:** CRONO no altera el código ni la configuración de Firebase de los
-  productos existentes.
+- **Acordado:** la recopilación experimental no modifica la configuración ni
+  las reglas de Firebase de producción.
 - **Propuesto:** una futura integración administrativa con CENTRAL para exponer
   resultados o supervisar el sistema.
 - **Pendiente:** definir el contrato de integración, los permisos y el modo de
@@ -41,7 +42,7 @@ comparten responsabilidades, almacenamiento ni ciclo de vida.
 | Directorio | Responsabilidad | Estado |
 |------------|-----------------|--------|
 | `crono/` | Configuración validada, fuentes y contrato de sesiones | Implementado |
-| `collector/` | Recopilación REST Streaming (SSE) y reconstrucción de telemetría | Implementado; verificación sintética |
+| `collector/` | Recopilación REST Streaming (SSE) y reconstrucción de telemetría | Implementado; validado experimentalmente con datos sintéticos y GPS físico |
 | `storage/` | Persistencia local SQLite de sesiones, telemetría y eventos | Implementado |
 | `tests/` | Pruebas de configuración, sesiones, almacenamiento y recopilación | Implementado |
 | `docs/` | Documentación e investigación | README y bitácora |
@@ -130,7 +131,8 @@ así:
 | Modo | Estado | Elegible |
 |------|--------|----------|
 | Operativo | `pendiente` | No |
-| Operativo | `aceptada` | Sí |
+| Operativo | `aceptada` y cerrada | Sí |
+| Operativo | `aceptada` y abierta | No |
 | Operativo | `excluida` | No |
 | Experimental | Cualquiera | No |
 
@@ -293,8 +295,8 @@ El detalle y la evidencia están en la entrada T05-R02 de la bitácora.
 - **Cubierto por T06:** integración con la API de almacenamiento existente.
   Siguen pendientes la aprobación administrativa de sesiones y la aplicación de
   la elegibilidad en el pipeline de entrenamiento.
-- **Limitación:** la base no cifra datos en reposo; el alcance actual no
-  almacena datos personales.
+- **Limitación:** la base no cifra datos en reposo. Las ubicaciones físicas de
+  una prueba pueden revelar información sensible y deben manejarse como tales.
 - **Limitación:** la deduplicación depende de los campos disponibles en
   `/ubicacion_buses`; no puede resolver publicaciones distintas que sean
   idénticas en todos esos campos.
@@ -320,7 +322,8 @@ El detalle y la evidencia están en la entrada T05-R02 de la bitácora.
 
 El recopilador local está implementado. T06 lo verificó con transporte simulado;
 T07 comprobó HTTP/SSE real contra FirebaseLab con publicaciones ficticias y
-SQLite temporal. **Esto no valida la recopilación operativa en producción.**
+SQLite temporal. T07-B observó GPS físico mediante PILOTO Lab USB y persistió
+la sesión experimental. **Esto no valida la recopilación operativa en producción.**
 
 ### Comandos de ejecución
 
@@ -396,6 +399,10 @@ reintentos y resumen. Si falla el cierre, informa el error de almacenamiento.
   socket SSE real y se verificaron reconexión, cierre y reapertura de SQLite.
   El detalle, los campos comparados y los límites están en la
   [bitácora T07](docs/BITACORA.md#2026-12-06--t07-integración-con-firebaselab).
+- **T07-B:** un Samsung Galaxy A20s y PILOTO Lab USB publicaron en FirebaseLab;
+  CRONO almacenó 179 observaciones activas y una detención. La sesión cerró
+  pendiente y no es elegible para entrenamiento. La medición, el cierre y la
+  interrupción posterior constan en la [bitácora T07-B](docs/BITACORA.md#2026-12-06--t07-b-validación-experimental-con-gps-físico).
 - **T08:** validar, bajo autorización, permisos, certificado, posibles `307`
   y captura real en `operativo.db`. Un destino regional requiere autorización
   explícita antes de que el cliente pueda seguirlo.
@@ -407,9 +414,9 @@ reintentos y resumen. Si falla el cierre, informa el error de almacenamiento.
   fuentes y almacenamiento, contrato de sesiones, almacenamiento SQLite con
   esquema canónico, deduplicación, integridad, transacciones no anidadas, cierre
   observable, validación numérica, pruebas unitarias y regresión de terminación
-  abrupta, y recopilador REST Streaming verificado con datos sintéticos.
+  abrupta, y recopilador REST Streaming verificado experimentalmente.
 - **Validado experimentalmente:** intercambio local con FirebaseLab usando
-  publicaciones ficticias y una base temporal; no se usó telemetría operativa.
+  publicaciones ficticias y GPS físico; no se usó telemetría operativa.
 - **Pendiente de validación:** recopilación operativa en producción.
 - **No implementado:** aprobación administrativa de sesiones y modelo predictivo.
 - **No instalado:** ninguna dependencia externa. El proyecto usa solo la
@@ -417,16 +424,15 @@ reintentos y resumen. Si falla el cierre, informa el error de almacenamiento.
 
 ## Restricciones y decisiones aprobadas
 
-- No modificar User, Driver, AdminWeb, PULSO ni FirebaseLab.
-- No modificar las reglas de Firebase.
-- No conectarse a Firebase de producción.
+- Mantener las pruebas experimentales aisladas de Firebase de producción; T07-B
+  solo cargó reglas en el emulador local.
 - No usar la polilínea como dependencia del futuro modelo.
-- No recopilar datos personales.
+- Proteger las ubicaciones experimentales y evitar publicar coordenadas privadas.
 - No mezclar datos operativos y experimentales.
 - No implementar mecanismos de predicción o entrenamiento en esta etapa.
 - No desplegar servicios.
 - No instalar Pandas, NumPy, Scikit-learn ni otras dependencias externas.
-- Mantener los cambios limitados al directorio `Crono/`.
+- Los cambios a otros componentes requieren alcance y autorización explícitos.
 
 ## Entorno virtual en Windows
 

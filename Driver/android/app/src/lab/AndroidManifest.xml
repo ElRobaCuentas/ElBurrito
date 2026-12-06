@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <application>
+    <application android:label="@string/pilot_lab_name" tools:replace="android:label">
+        <activity android:name="com.burritodriverapp.MainActivity"
+            android:label="@string/pilot_lab_name" tools:replace="android:label" />
         <meta-data android:name="firebase_crashlytics_collection_enabled" android:value="false" />
         <meta-data android:name="firebase_data_collection_default_enabled" android:value="false" />
         <service android:name="com.google.firebase.components.ComponentDiscoveryService">

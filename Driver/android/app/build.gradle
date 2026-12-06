@@ -3,6 +3,10 @@ apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
 def pilotLab = providers.gradleProperty('pilotLab').orNull == 'true'
+def pilotLabUsb = providers.gradleProperty('pilotLabUsb').orNull == 'true'
+if (pilotLabUsb && !pilotLab) {
+    throw new GradleException('pilotLabUsb requiere -PpilotLab=true')
+}
 
 project.ext.vectoricons = [
     iconFontNames: ['MaterialCommunityIcons.ttf']
@@ -35,8 +39,10 @@ android {
         versionCode 3
         versionName "1.2.0"
         buildConfigField 'boolean', 'PILOT_LAB', "${pilotLab}"
+        buildConfigField 'boolean', 'PILOT_LAB_USB', "${pilotLabUsb}"
         if (pilotLab) {
             applicationIdSuffix '.lab'
+            resValue 'string', 'pilot_lab_name', pilotLabUsb ? 'PILOTO Lab USB' : 'BurritoDriverApp'
             resValue 'string', 'google_app_id', '1:123456789:android:0000000000000000'
             resValue 'string', 'google_api_key', 'demo-api-key'
             resValue 'string', 'project_id', 'demo-el-burrito-i03i04'
