@@ -41,9 +41,9 @@ comparten responsabilidades, almacenamiento ni ciclo de vida.
 | Directorio | Responsabilidad | Estado |
 |------------|-----------------|--------|
 | `crono/` | Configuración validada, fuentes y contrato de sesiones | Implementado |
-| `collector/` | Recopilación de telemetría para experimentación | Pendiente |
+| `collector/` | Recopilación REST Streaming (SSE) y reconstrucción de telemetría | Implementado; verificación sintética |
 | `storage/` | Persistencia local SQLite de sesiones, telemetría y eventos | Implementado |
-| `tests/` | Pruebas de configuración, sesiones y almacenamiento | Implementado |
+| `tests/` | Pruebas de configuración, sesiones, almacenamiento y recopilación | Implementado |
 | `docs/` | Documentación e investigación | README y bitácora |
 | `data/` | Datos locales de trabajo, excluidos de Git | Estructura creada |
 
@@ -89,8 +89,8 @@ un fallback automático entre entornos.
   `FirebaseLab/firebase.json` y `Driver/android/app/build.gradle` con
   `pilotLab`).
 
-Ambos modos leen exclusivamente `/ubicacion_buses`. En esta etapa no se abren
-conexiones ni se usan credenciales.
+Ambos modos tienen como única ruta autorizada `/ubicacion_buses`. T06 verificó
+los destinos sin conectarse a los servicios ni usar credenciales.
 
 ### Reglas implementadas
 
@@ -101,7 +101,7 @@ conexiones ni se usan credenciales.
 | R03 | Cada modo deriva su único archivo de almacenamiento canónico. |
 | R04 | Fuente, namespace, endpoint, puerto, clasificación y almacenamiento deben coincidir con el modo. |
 | R05 | `RunConfig` y `SourceIdentity` son `dataclass(frozen=True)`. |
-| R06 | `read_only=True` y ruta de lectura fija `/ubicacion_buses`; no hay clientes de escritura ni HTTP. |
+| R06 | `read_only=True` y ruta fija `/ubicacion_buses`; el cliente HTTP de T06 solo emite `GET`. |
 | R07 | Solo una sesión operativa con estado `aceptada` es elegible para entrenamiento. |
 | R08 | `fallback_allowed=False`; una fuente experimental nunca se sustituye por producción. |
 
@@ -145,9 +145,9 @@ lógica de recopilación controle su propio aislamiento.
 
 - **Comprobado por código:** validación de modo, fuente, endpoint, namespace,
   puerto, almacenamiento, inmutabilidad y elegibilidad.
-- **Pendiente:** que el recopilador use obligatoriamente `RunConfig`, que las
-  reglas de Firebase restrinjan la lectura y que el pipeline de entrenamiento
-  aplique la elegibilidad.
+- **Cubierto por T06:** el recopilador recibe `RunConfig` y deriva su destino de
+  esa configuración. Sigue pendiente validar los permisos efectivos del origen
+  y aplicar la elegibilidad en un pipeline de entrenamiento.
 - **Cubierto por T05:** la separación física y lógica de ambas bases SQLite.
 
 ## Persistencia SQLite (T05)
@@ -290,9 +290,9 @@ El detalle y la evidencia están en la entrada T05-R02 de la bitácora.
   validación numérica, rollback, transacciones agrupadas, persistencia,
   rechazo de alias, cierre observable y terminación abrupta del proceso sin
   cierre ordenado.
-- **Pendiente:** que el futuro recopilador use esta API, la aprobación
-  administrativa de sesiones y la aplicación de la elegibilidad en el pipeline
-  de entrenamiento.
+- **Cubierto por T06:** integración con la API de almacenamiento existente.
+  Siguen pendientes la aprobación administrativa de sesiones y la aplicación de
+  la elegibilidad en el pipeline de entrenamiento.
 - **Limitación:** la base no cifra datos en reposo; el alcance actual no
   almacena datos personales.
 - **Limitación:** la deduplicación depende de los campos disponibles en
@@ -301,8 +301,9 @@ El detalle y la evidencia están en la entrada T05-R02 de la bitácora.
 - **Limitación del origen:** Firebase RTDB conserva solo la última ubicación
   publicada por vehículo, no un historial completo. Una publicación perdida
   durante una desconexión puede ser irrecuperable.
-- **Limitación operativa:** CRONO no detecta ni registra reinicios del
-  recopilador por sí mismo; el recopilador deberá emitir eventos explícitos.
+- **Limitación operativa:** T06 registra el inicio de cada sesión y las
+  reconexiones dentro de ella. No detecta ni repara automáticamente una sesión
+  que quedó abierta por una terminación abrupta.
 - **Criterio obligatorio:** la elegibilidad preliminar de `CollectionSession`
   no consulta la base. El criterio obligatorio para entrenamiento es
   `TelemetryStore.is_session_eligible_for_training()`, que exige sesión
@@ -315,19 +316,98 @@ El detalle y la evidencia están en la entrada T05-R02 de la bitácora.
   revierten la telemetría, los eventos y el cierre de sesión pendientes. No
   prueba resistencia a cortes de energía ni a fallos del disco.
 
-## Estado actual del desarrollo
+## Recopilador de telemetría (T06)
 
-T05-R02 completa las correcciones de persistencia local y queda pendiente de
-aprobación. Todavía no existe recopilación ni modelo predictivo.
+El recopilador local está implementado y verificado con eventos sintéticos,
+transporte simulado y SQLite temporal. **T06 no valida una conexión real ni
+demuestra recopilación de telemetría en vivo.**
+
+### Comandos de ejecución
+
+Desde `C:\Burrito\Crono`, únicamente en la etapa autorizada para cada entorno:
+
+```powershell
+# T07: FirebaseLab, después de autorizar el escenario de lectura.
+.\.venv\Scripts\python.exe -m collector collect --mode experimental
+# T08: producción, únicamente tras la autorización correspondiente.
+.\.venv\Scripts\python.exe -m collector collect --mode operativo
+```
+
+| Modo | Destino efectivo | Base local |
+|------|------------------|------------|
+| `experimental` | `http://127.0.0.1:9000/ubicacion_buses.json?ns=demo-el-burrito-i03i04` | `data/experimental.db` |
+| `operativo` | `https://burritounmsm-default-rtdb.firebaseio.com/ubicacion_buses.json` | `data/operativo.db` |
+
+La CLI exige el modo y no admite URL, ruta RTDB ni base arbitrarias. La URL
+de identidad experimental no se usa como destino de red. Se usa una instancia
+por modo como regla operativa del MVP; no hay bloqueo entre procesos.
+
+### Decisiones del MVP
+
+| Decisión | Comportamiento |
+|----------|----------------|
+| D01 — Línea de base | Un `put` de raíz válido inicializa la réplica de cada conexión y se registra como evento, sin filas de telemetría. Un delta previo provoca una reconexión para resincronizar. |
+| D02 — Sesión nueva | Cada arranque abre una sesión `pendiente`. Las anteriores abiertas se conservan. `isActive=false` no cierra la sesión; Ctrl+C intenta finalizar la sesión actual y liberar sus recursos. |
+| D03 — Reconexión | Ante un corte transitorio se reintenta con espera de 1 a 60 s. Se descarta la réplica y se espera otra línea de base; se registra una interrupción por periodo y la recuperación al aceptar la base. Los fallos definitivos del flujo o del almacenamiento detienen la recopilación. |
+| D04 — Destinos | Solo `GET` con `Accept: text/event-stream`, TLS con el contexto predeterminado en producción y sin fallback. El modo experimental rechaza redirecciones; la CLI no tiene hosts alternativos productivos autorizados y rechaza los `307`. |
+
+`collector/sse.py` recibe y decodifica el flujo; `collector/state.py` aplica
+`put`, `patch` y eliminaciones al árbol de la conexión; `collector/run.py`
+coordina la sesión y llama a `open_store()` y `record_telemetry()`. La
+validación conserva `NULL` frente a cero. `published_at` es el timestamp de la
+publicación de PILOTO y `received_at` el momento de procesamiento en CRONO;
+ninguno identifica la captura GPS. Un heartbeat puede reutilizar coordenadas.
+
+El origen conserva el último estado por vehículo, no un historial de
+publicaciones. Tras un corte, el snapshot no recupera las observaciones
+perdidas. La CLI muestra modo, sesión, destino efectivo, base, sincronización,
+reintentos y resumen. Si falla el cierre, informa el error de almacenamiento.
+
+### Correcciones T06-R01
+
+- Se procesan solo los vehículos con cambios en los campos de la observación;
+  los cambios idénticos al snapshot no producen filas artificiales. La
+  deduplicación de publicaciones previamente persistidas sigue a cargo de T05.
+- Las observaciones válidas de un mensaje y el primer diagnóstico agregado de
+  inválidos de la sesión se agrupan en una transacción. Los contadores se
+  actualizan después del commit. El cierre de sesión y sus eventos también se
+  agrupan antes de cerrar la conexión SQLite.
+- El decodificador cuenta bytes de líneas del mensaje y datos pendientes,
+  controla el plazo desde que llegan datos parciales y acepta CR, LF y CRLF
+  fragmentados. Un evento sin línea vacía de terminación no se procesa al EOF.
+- Un fallo de validación de certificado TLS se clasifica como definitivo. Se
+  conserva el límite de 10 s de conexión, 60 s de inactividad, 30 s de mensaje,
+  1 MiB y hasta tres redirecciones productivas autorizadas.
+
+### Evidencia y validación pendiente
+
+- **T06:** 59 pruebas nuevas y 143 en la suite completa (84 previas y 59 nuevas),
+  con el aislamiento corregido. El incidente previo de borrado de `*.db` y la
+  evidencia de `TemporaryDirectory` se registran en la
+  [bitácora de T06](docs/BITACORA.md#2026-12-05--t06-recopilador-rest-streaming-mvp).
+- **T06-R01:** 69/69 pruebas dirigidas y 153/153 en la suite completa, con
+  transporte simulado y almacenamiento temporal. Un archivo centinela temporal
+  confirma que el fixture actual no modifica una base ajena; no permite
+  determinar el impacto del incidente anterior. Las pruebas y su alcance están
+  en la [bitácora](docs/BITACORA.md#2026-12-05--t06-r01-correcciones-del-recopilador-mvp).
+- **T07:** seleccionar un escenario autorizado de FirebaseLab con lectura de
+  `/ubicacion_buses`. Las reglas por defecto no la habilitan; el archivo de
+  escenario R11 sí la declara. Queda por comprobar el flujo real y su
+  reconexión contra el emulador.
+- **T08:** validar, bajo autorización, permisos, certificado, posibles `307`
+  y captura real en `operativo.db`. Un destino regional requiere autorización
+  explícita antes de que el cliente pueda seguirlo.
+
+## Estado actual del desarrollo
 
 - **Implementado:** estructura de directorios, entorno virtual, metadatos,
   exclusión de Git, documentación, modos operativo/experimental, validación de
   fuentes y almacenamiento, contrato de sesiones, almacenamiento SQLite con
   esquema canónico, deduplicación, integridad, transacciones no anidadas, cierre
   observable, validación numérica, pruebas unitarias y regresión de terminación
-  abrupta.
-- **No implementado:** recopilador, telemetría real, aprobación administrativa de
-  sesiones y modelo predictivo.
+  abrupta, y recopilador REST Streaming verificado con datos sintéticos.
+- **Pendiente de validación:** recopilación real en FirebaseLab y producción.
+- **No implementado:** aprobación administrativa de sesiones y modelo predictivo.
 - **No instalado:** ninguna dependencia externa. El proyecto usa solo la
   biblioteca estándar de Python.
 

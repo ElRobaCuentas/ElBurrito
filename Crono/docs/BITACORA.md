@@ -456,6 +456,166 @@ T05 queda técnicamente preparada para aprobación, sin iniciar T06.
 
 ---
 
+## 2026-12-05 — T06: Recopilador REST Streaming (MVP)
+
+Esta entrada conserva el estado y los hallazgos de T06. Las correcciones
+posteriores se registran en [T06-R01](#2026-12-05--t06-r01-correcciones-del-recopilador-mvp).
+
+### Objetivo y planificación
+
+La planificación técnica revisó `RunConfig`, la API de SQLite, el contrato de
+`/ubicacion_buses`, el publicador de PILOTO y FirebaseLab. El alcance aprobado
+se redujo a un proceso local síncrono con biblioteca estándar, una réplica en
+memoria por conexión y persistencia mediante la API de T05. Quedaron fuera la
+recuperación de sesiones, el replay, la exclusión entre procesos, los servicios
+en segundo plano, la aprobación administrativa y el entrenamiento.
+
+### Arquitectura y decisiones
+
+- `collector/__main__.py` valida el modo; los comandos de ambos modos están en
+  la [guía de ejecución](../README.md#comandos-de-ejecución).
+- `collector/sse.py` separa transporte y decodificación incremental. El
+  [contrato REST de Firebase](https://firebase.google.com/docs/database/rest/retrieve-data#streaming_from_the_rest_api)
+  usa un sobre `{"path": ..., "data": ...}` para `put` y `patch`; la ruta es
+  relativa al nodo suscrito. Este sobre, no un mapa directo de vehículos, es
+  el que procesan las pruebas de integración local.
+- **D01:** el primer `put` de cada conexión aplica el estado y registra
+  `snapshot_initial` o `snapshot_reconnect`, sin insertar telemetría de ese
+  evento. `StateReplica` reconstruye cambios posteriores y `null` elimina
+  datos sin fabricar una detención.
+- **D02:** `run_collector()` crea una sesión `pendiente` por arranque. No toca
+  sesiones previas abiertas. Una detención de PILOTO no cierra la sesión;
+  Ctrl+C provoca un intento ordenado de cierre de la sesión actual.
+- **D03:** los errores transitorios activan espera progresiva de 1 a 60 s, con
+  una interrupción por periodo y réplica nueva. Los errores definitivos del
+  flujo y los de almacenamiento detienen la ingesta. Una reconexión no
+  recupera las publicaciones perdidas: RTDB conserva el estado más reciente.
+- **D04:** se usa `GET` con `Accept: text/event-stream`, sin credenciales ni
+  fallback. Producción usa TLS con el contexto predeterminado. No hay hosts
+  alternativos aprobados en la CLI; el seguimiento de `307` solo se ejercitó
+  con una lista explícita y transporte simulado.
+
+### Incidente de eliminación de archivos SQLite
+
+- **Causa raíz:** `CollectorRunTests.setUp()` apuntaba `crono.config.DATA_DIR`
+  a `Crono/data`, el directorio persistente, en lugar de a un directorio
+  desechable. Tanto el inicio como la limpieza recorrían `*.db` y llamaban a
+  `unlink()` sin distinguir archivos creados por la prueba de archivos previos.
+- **Impacto:** esa versión se ejecutó. El borrado alcanzaba cualquier `*.db`
+  preexistente que coincidiera con el patrón y que el proceso pudiera eliminar.
+  La comprobación posterior solo encontró `.gitkeep`. No existe un inventario
+  previo que permita confirmar qué archivos había ni descartar pérdida de datos.
+- **Corrección:** `tests/test_collector_run.py:99–104` crea un
+  `TemporaryDirectory` por prueba, redirige `DATA_DIR` a ese directorio y
+  registra la restauración del parche y la limpieza del temporal. Se retiró
+  el borrado por patrón. `crono/config.py:113–121` deriva la ruta canónica del
+  directorio parcheado; las consultas de prueba reabren la misma base temporal
+  (`tests/test_collector_run.py:123–133`).
+
+### Evidencias y resultados
+
+Desde `Crono/`, la primera suite específica (`-v`) ejecutó 59 pruebas y produjo
+siete errores: los helpers pasaban `session_id` por posición a `list_telemetry()`
+y `list_events()`, cuyas firmas lo exigen por nombre. Tras corregir las llamadas
+y el aislamiento, se obtuvo:
+
+| Comando | Resultado observado |
+|---------|---------------------|
+| `.\.venv\Scripts\python.exe -m unittest tests.test_collector_sse tests.test_collector_state tests.test_collector_run` | 59/59, `OK`, 0.802 s |
+| `.\.venv\Scripts\python.exe -m unittest discover -s tests` | 143/143, `OK`, 2.794 s (84 previas + 59 nuevas) |
+
+Las 59 pruebas cubren destinos, redirecciones, transporte simulado y
+decodificación (28), reconstrucción y validación (16), y orquestación, SQLite
+temporal y argumentos CLI (15). La suite completa se ejecutó sin `-v`, lo que
+cambia el detalle de la salida, no el descubrimiento. No se repitió durante
+la actualización documental. No se recopilaron observaciones en vivo ni se
+midió la duración total de T06.
+
+### Desviaciones y límites observados
+
+| Área | Comportamiento y consecuencia |
+|------|-------------------------------|
+| Línea de base y cambios | El criterio simple es «primer `put`», sin exigir `path == "/"`; un `patch` anterior puede producir filas si ya contiene un estado válido. Un `patch` idéntico llega a `record_telemetry()` para delegar la deduplicación; uno idéntico a la base no tiene fila previa con la que deduplicar. No hay una barrera estricta hasta el snapshot raíz ni un filtro de igualdad para `patch`. |
+| Atomicidad y descartes | Se reutiliza la transacción de cada inserción. No hay transacción de lote por evento multipath; un fallo puede dejar filas anteriores confirmadas. Las observaciones inválidas se cuentan de forma agregada, sin diagnóstico por campo o publicación, para evitar ruido. |
+| Recuperación | `stream_resumed` se escribe al retornar el consumo de la conexión que recibió la nueva línea de base, no al recibirla. Un stream que sigue abierto puede diferir el registro; una excepción de almacenamiento o Ctrl+C puede impedirlo. |
+| Salida CLI | Imprime sesión, modo, reintentos y resumen básico; omite fuente, archivo local y total de reconexiones en el resumen de consola. Parte de esa información se conserva en los eventos SQLite. El mensaje de Ctrl+C no distingue una finalización normal de un fallo durante el cierre. |
+| Límites SSE | Los límites de referencia son 10 s de conexión, 60 s de lectura inactiva, 30 s para mensaje parcial, 1 MiB y tres `307`. El decodificador inicia el plazo al procesar una línea completa, mide caracteres de `data` y bytes pendientes por separado, y difiere un CR final hasta recibir otro byte. No son garantías estrictas de plazo desde el primer byte, de tamaño total en bytes ni de entrega ante EOF. |
+| Seguridad del transporte | La lista vacía mantiene el rechazo por defecto. Con una lista inyectada, el validador no prohíbe explícitamente todos los `307` experimentales. Los fallos de TLS de apertura se tratan como transitorios, incluidas las verificaciones fallidas; el contexto predeterminado rechaza el certificado, pero el proceso puede reintentar en lugar de detenerse. |
+
+Las simplificaciones descritas mantienen un solo flujo síncrono y reutilizan
+SQLite para deduplicar y confirmar filas. Las diferencias de contrato y de
+observabilidad quedan registradas para decisión expresa; no se consideran
+criterios plenamente verificados ni se corrigieron en la fase documental.
+
+### Pendientes
+
+- **T07:** elegir un escenario autorizado de FirebaseLab. `database.rules.json`
+  no habilita `/ubicacion_buses`; el escenario
+  `rules/i03-i04-t03-r01-r03-r11-piloto-remote-stop.rules.json:21–22` declara
+  `.read: true` para esa ruta. Su uso y el comportamiento del stream real
+  siguen pendientes.
+- **T08:** validar de forma autorizada la lectura productiva, TLS, redirecciones
+  efectivas y captura en la base operativa. No se habilitó ningún alias regional.
+- No se inició T07 ni se modificaron reglas, esquema o componentes externos.
+
+---
+
+## 2026-12-05 — T06-R01: Correcciones del recopilador MVP
+
+### Objetivo
+
+Corregir las desviaciones relevantes de T06 sin cambiar el esquema SQLite,
+conectar a Firebase, introducir servicios ni iniciar T07. Las pruebas usan
+fixtures sintéticos, transporte simulado y almacenamiento temporal.
+
+### Hallazgos y correcciones
+
+| Hallazgo de T06 | Corrección de T06-R01 | Evidencia sintética |
+|-----------------|-----------------------|---------------------|
+| Se admitían deltas antes de un snapshot raíz y se evaluaban `patch` idénticos. | `StateReplica.apply()` exige primero `put` en `/`; un delta previo provoca un error transitorio y una nueva conexión. Se comparan los campos de la observación antes de persistir. | `test_delta_requires_root_put_without_mutating_state`, `test_noop_patch_is_ignored_and_return_to_saved_state_is_deduplicated`. |
+| La recuperación se registraba al terminar la conexión recuperada. | `accept_baseline()` confirma en una transacción el snapshot y, si corresponde, `stream_resumed`; después restablece el backoff. | `test_recovery_is_committed_before_next_read_and_resets_backoff`. |
+| Un mensaje multibus podía confirmar solo parte de sus filas. | `_persist_observations()` agrupa filas válidas y el diagnóstico aplicable en `transaction()`; actualiza contadores tras el commit. El cierre de sesión y sus eventos también se agrupan. | `test_storage_error_stops_and_finalizes`, `test_cli_reports_closure_failures_without_claiming_success`. |
+| Fallos de certificado TLS se trataban como transitorios; el veto de redirección experimental dependía de la lista. | `TLSValidationError` es definitivo y `validate_redirect_url()` rechaza el modo experimental antes de consultar la lista. | `test_certificate_verification_failure_is_permanent`, `test_experimental_redirect_rejected_even_with_allowed_host`. |
+| El tamaño SSE se medía parcialmente en caracteres; el plazo empezaba tarde y CR podía quedar pendiente. | `SSEDecoder` cuenta bytes, inicia el plazo con datos parciales y procesa CR, LF y CRLF entre fragmentos. No despacha un mensaje sin línea vacía al EOF. | `test_size_counts_wire_bytes_across_lines_and_partial_buffer`, `test_partial_first_line_times_out_even_if_next_chunk_completes_it`, `test_every_split_preserves_crlf_cr_and_lf_including_final_cr`, `test_eof_does_not_publish_a_message_without_blank_line`. |
+| La CLI omitía destino, base y recuperaciones; podía afirmar un cierre exitoso tras un fallo. | Se informa destino, archivo, sincronización y resumen; se comunica el fallo de cierre. El primer mensaje con estados inválidos registra un diagnóstico agregado sin payload ni coordenadas. | `test_new_session_leaves_previous_open_session_intact`, `test_cli_reports_closure_failures_without_claiming_success`, `test_invalid_observation_is_skipped`. |
+
+### Aislamiento e incidente anterior
+
+Se conserva íntegro el [registro del incidente de T06](#incidente-de-eliminación-de-archivos-sqlite): no hay evidencia suficiente para determinar si se perdieron bases preexistentes. La corrección de T06 usa `TemporaryDirectory` por prueba. En T06-R01, `test_fixture_preserves_simulated_persistent_database` ejecuta el fixture con un centinela en otro directorio temporal y comprueba que sus bytes y el contenido del directorio permanecen intactos. Esta regresión prueba el fixture actual; no reconstruye el contenido anterior de `Crono/data`.
+
+### Evidencias y resultados
+
+| Comando desde `Crono/` | Resultado observado |
+|------------------------|---------------------|
+| `.\.venv\Scripts\python.exe -m unittest tests.test_collector_sse tests.test_collector_state tests.test_collector_run` | 69/69, `OK`, 1.125 s. |
+| `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` | 153/153, `OK`, 3.586 s; sin fallos ni omisiones informadas. |
+| `.\.venv\Scripts\python.exe -m tabnanny -v collector tests\test_collector_run.py tests\test_collector_sse.py tests\test_collector_state.py` | Sin problemas de indentación informados. |
+
+La revisión directa de espacios finales, tabulaciones iniciales y marcadores de
+conflicto en los archivos Python del colector y sus pruebas no encontró
+coincidencias. Una primera invocación de `tabnanny` se hizo por error desde la
+raíz con la ruta del entorno relativa a `Crono/`; no se ejecutó. Se corrigió el
+directorio y se obtuvo el resultado anterior. Las pruebas anteriores que
+esperaban un `patch` antes del snapshot o trataban un `patch` idéntico como
+afectado se actualizaron porque reflejaban las desviaciones de T06.
+
+### Límites y pendientes
+
+- La validación es sintética; no demuestra conectividad, permisos, certificados
+  ni comportamiento en tiempo real de los servicios.
+- Se mantienen una instancia por modo como regla de uso, sesiones anteriores
+  abiertas sin recuperación automática, falta de replay y posible pérdida de
+  publicaciones durante un corte. El diagnóstico de estados inválidos es
+  agregado y acotado; no identifica cada campo o vehículo descartado.
+- **T07:** elegir un escenario autorizado de FirebaseLab que permita leer
+  `/ubicacion_buses` y validar el flujo y la reconexión reales.
+- **T08:** bajo autorización, validar permisos, TLS, redirecciones efectivas y
+  captura productiva. No se autorizó ni inventó un alias regional.
+- La duración total de la tarea no se registró. No se modificó el esquema ni se
+  iniciaron T07 o T08.
+
+---
+
 ## Plantilla de entrada
 
 Copiar esta plantilla para cada nueva entrada y completar solo lo que
