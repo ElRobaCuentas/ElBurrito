@@ -616,6 +616,91 @@ afectado se actualizaron porque reflejaban las desviaciones de T06.
 
 ---
 
+## 2026-12-06 — T07: Integración con FirebaseLab
+
+### Objetivo y entorno
+
+Comprobar CRONO en modo experimental con tráfico HTTP/SSE real al emulador RTDB,
+publicaciones ficticias y SQLite temporal. Se usó el proyecto
+`demo-el-burrito-i03i04`, RTDB `127.0.0.1:9000`, Auth `127.0.0.1:9099`,
+Firebase CLI 15.20.0, Node 24.12.0 y Java 21 de Android Studio. `emulators:exec`
+arrancó y detuvo Auth y RTDB; el hub y logging usaron 4400 y 4500.
+
+El arnés `tests/t07_integration.py` cargó únicamente en el emulador la candidata
+existente `FirebaseLab/rules/i03-i04-t03-r01-r03-r11-piloto-remote-stop.rules.json`
+y comprobó su contenido. Un publicador separado utilizó el token especial
+`owner` del emulador para semilla y actualizaciones ficticias; el recopilador
+leyó sin credenciales. No se validó la autorización de un publicador normal.
+La lectura efectiva fue
+`http://127.0.0.1:9000/ubicacion_buses.json?ns=demo-el-burrito-i03i04`.
+
+### Secuencia y contraste de observaciones
+
+El vehículo ficticio `CRONO-T07-FICTICIO` inició con `timestamp=1800000000000`;
+el snapshot inicial produjo 0 filas. El arnés envió seis actualizaciones,
+interrumpió el socket SSE real del propio colector, esperó snapshot de
+reconexión y recuperación, y envió una séptima. Comparó tras reabrir SQLite
+las tuplas `(latitude, longitude, speed, heading, published_at, is_active)`
+esperadas con las almacenadas: **7 esperadas, 7 obtenidas**.
+
+| Publicación | `latitude` | `longitude` | `speed` | `heading` | `published_at` | `is_active` |
+|-------------|------------|-------------|---------|-----------|----------------|-------------|
+| Desplazamiento | -12.051 | -77.051 | 4 | 90 | 1800000001000 | `true` |
+| Estacionaria, nuevo timestamp | -12.051 | -77.051 | 4 | 90 | 1800000002000 | `true` |
+| Cambio de velocidad | -12.051 | -77.051 | 0 | 90 | 1800000003000 | `true` |
+| Cambio de orientación | -12.051 | -77.051 | 0 | 180 | 1800000004000 | `true` |
+| Cambio de coordenadas | -12.052 | -77.052 | 0 | 180 | 1800000005000 | `true` |
+| Detención parcial | -12.052 | -77.052 | 0 | 180 | 1800000005000 | `false` |
+| Tras reconexión | -12.052 | -77.052 | 0 | 180 | 1800000006000 | `true` |
+
+La detención no cerró la sesión. La reconexión observó dos conexiones y dos
+líneas de base, una interrupción y una recuperación; no añadió filas de la
+segunda base. Al finalizar el hilo, el arnés reabrió la base y comprobó sesión
+cerrada, estado `pendiente` y no elegibilidad para entrenamiento productivo.
+Los eventos registrados fueron `session_started`, `snapshot_initial`,
+`stream_interrupted`, `snapshot_reconnect`, `stream_resumed`, `session_closed`
+y `session_summary`. El resumen informó 7 inserciones, 0 duplicados y 0 inválidos.
+No se publicaron duplicados deliberados; no se probó deduplicación real en T07.
+El contraste de tuplas no incluyó `bus_id` ni `received_at`.
+
+### Aislamiento y primera ejecución
+
+Antes de resolver `RunConfig`, el arnés parcheó `DATA_DIR` a un
+`TemporaryDirectory`, comprobó la ruta de SQLite y el endpoint experimental y
+rechazó redirecciones en el publicador. No se usó `Crono/data`. La prueba
+comprobó puertos disponibles antes y después; la CLI informó el cierre de los
+emuladores iniciados para ella.
+
+La primera ejecución alcanzó las comprobaciones A–F, pero salió con código 1
+al limpiar SQLite: `WinError 32`, porque las conexiones de consulta creadas con
+`sqlite3.connect()` no se cerraban al salir de su gestor de contexto. El arnés
+se corrigió usando `contextlib.closing` y la segunda ejecución salió con código
+0. La primera base temporal pudo quedar en
+`C:\Users\matia\AppData\Local\Temp\tmpn0bf7po2`; su existencia y contenido no
+se verificaron ni se eliminó. Queda pendiente su revisión y limpieza por el
+responsable. Esto es independiente del [incidente histórico de T06](#incidente-de-eliminación-de-archivos-sqlite),
+cuyo impacto sobre posibles bases preexistentes sigue siendo desconocido.
+
+### Evidencias y límites
+
+- La ejecución final `firebase emulators:exec` terminó con código 0; el
+  contraste de las siete tuplas y las aserciones de sesión y eventos pasaron.
+- El corte fue del socket SSE del cliente mediante `shutdown`, no un reinicio
+  del proceso emulador. No demuestra recuperación tras reiniciar el servidor.
+- `tabnanny` no informó problemas para el arnés; la búsqueda de espacios
+  finales, tabulaciones iniciales y marcadores de conflicto no encontró
+  coincidencias. No se repitió la suite de 153 pruebas.
+- No se midió la duración total de T07. No se modificaron FirebaseLab ni su
+  configuración versionada; la candidata se cargó en memoria del emulador.
+- La prueba usó datos ficticios, un solo vehículo, Auth iniciado pero sin
+  login, y publicación privilegiada local. No demuestra el flujo autenticado de
+  PILOTO, la medición GPS real, ni permisos o TLS productivos.
+- **T08 queda pendiente:** validar bajo autorización la conexión y recopilación
+  operativas, permisos, certificado y redirecciones de producción. Una caída
+  puede perder publicaciones porque el origen no ofrece replay histórico.
+
+---
+
 ## Plantilla de entrada
 
 Copiar esta plantilla para cada nueva entrada y completar solo lo que

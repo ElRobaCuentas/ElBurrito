@@ -318,9 +318,9 @@ El detalle y la evidencia están en la entrada T05-R02 de la bitácora.
 
 ## Recopilador de telemetría (T06)
 
-El recopilador local está implementado y verificado con eventos sintéticos,
-transporte simulado y SQLite temporal. **T06 no valida una conexión real ni
-demuestra recopilación de telemetría en vivo.**
+El recopilador local está implementado. T06 lo verificó con transporte simulado;
+T07 comprobó HTTP/SSE real contra FirebaseLab con publicaciones ficticias y
+SQLite temporal. **Esto no valida la recopilación operativa en producción.**
 
 ### Comandos de ejecución
 
@@ -390,10 +390,12 @@ reintentos y resumen. Si falla el cierre, informa el error de almacenamiento.
   confirma que el fixture actual no modifica una base ajena; no permite
   determinar el impacto del incidente anterior. Las pruebas y su alcance están
   en la [bitácora](docs/BITACORA.md#2026-12-05--t06-r01-correcciones-del-recopilador-mvp).
-- **T07:** seleccionar un escenario autorizado de FirebaseLab con lectura de
-  `/ubicacion_buses`. Las reglas por defecto no la habilitan; el archivo de
-  escenario R11 sí la declara. Queda por comprobar el flujo real y su
-  reconexión contra el emulador.
+- **T07:** el arnés `tests/t07_integration.py` comprobó el flujo HTTP/SSE real
+  en FirebaseLab con reglas R11 `remote-stop` cargadas en el emulador. Se
+  compararon 7 observaciones esperadas con 7 almacenadas, se interrumpió el
+  socket SSE real y se verificaron reconexión, cierre y reapertura de SQLite.
+  El detalle, los campos comparados y los límites están en la
+  [bitácora T07](docs/BITACORA.md#2026-12-06--t07-integración-con-firebaselab).
 - **T08:** validar, bajo autorización, permisos, certificado, posibles `307`
   y captura real en `operativo.db`. Un destino regional requiere autorización
   explícita antes de que el cliente pueda seguirlo.
@@ -406,7 +408,9 @@ reintentos y resumen. Si falla el cierre, informa el error de almacenamiento.
   esquema canónico, deduplicación, integridad, transacciones no anidadas, cierre
   observable, validación numérica, pruebas unitarias y regresión de terminación
   abrupta, y recopilador REST Streaming verificado con datos sintéticos.
-- **Pendiente de validación:** recopilación real en FirebaseLab y producción.
+- **Validado experimentalmente:** intercambio local con FirebaseLab usando
+  publicaciones ficticias y una base temporal; no se usó telemetría operativa.
+- **Pendiente de validación:** recopilación operativa en producción.
 - **No implementado:** aprobación administrativa de sesiones y modelo predictivo.
 - **No instalado:** ninguna dependencia externa. El proyecto usa solo la
   biblioteca estándar de Python.
