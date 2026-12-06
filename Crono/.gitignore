@@ -1,0 +1,39 @@
+# Entorno virtual
+.venv/
+
+# Cachés de Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Bases SQLite y archivos auxiliares
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*-wal
+*-shm
+
+# Datos locales de telemetría y GPS
+data/*
+!data/.gitkeep
+*.gpx
+*.geojson
+
+# Credenciales y configuración sensible
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*service-account*.json
+credentials*.json
+google-services.json
+
+# Registros
+*.log
