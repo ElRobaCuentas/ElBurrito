@@ -7,8 +7,8 @@ import { EmptyState, Spinner } from '../../../shared/ui/Feedback';
 import { Icon } from '../../../shared/ui/Icon';
 import { getPulso, PulsoQueryError } from '../services/pulso_service';
 import type { BusData, Incident, PulsoData, ServiceState } from '../services/pulso_service';
-import { checkAge, closeLabels, formatDuration, formatMoment, incidentLabels, observedTripDetails,
-  serviceAge, servicePresentation, stateLabels, tripLabels } from '../pulsoPresentation';
+import { checkAge, closeLabels, formatDuration, formatLimaMoment, formatMoment, incidentLabels,
+  observedTripDetails, serviceAge, servicePresentation, stateLabels, tripLabels } from '../pulsoPresentation';
 import '../pulso.css';
 import { RemoteStopControl } from './RemoteStopControl';
 import { HistoryPanel } from './HistoryPanel';
@@ -36,30 +36,25 @@ function IncidentList({ incidents }: { incidents: (Incident & { busId?: string }
   </ul>;
 }
 
-function ServicePanel({ service, age, monitor, queryFailed, openIncidents }: {
+function ServicePanel({ service, age, monitor, queryFailed, openIncidents, now }: {
   service: ServiceState | null; age: { ageMs: number; old: boolean } | null;
-  monitor: ReturnType<typeof servicePresentation>; queryFailed: boolean; openIncidents: number;
+  monitor: ReturnType<typeof servicePresentation>; queryFailed: boolean; openIncidents: number; now: number;
 }) {
-  return <Card className={`pulso-panel pulso-service pulso-panel--${monitor.tone}`}><CardHeader title="Estado de PULSO" />
+  return <Card className={`pulso-panel pulso-service pulso-panel--${monitor.tone}`}><CardHeader title="Servicio" />
     <div className="card-body">
-      <div className="pulso-status">
-        <span className="pulso-status-icon"><Icon name={monitor.tone === 'success' ? 'checkCircle' : 'alert'} size={24} /></span>
-        <div><h3>{monitor.label}</h3></div>
-      </div>
-      <dl className="pulso-details">
+      <dl className="pulso-service-rows">
+        <div><dt>Revisión</dt><dd><Badge tone={monitor.tone}>{monitor.label}</Badge></dd></div>
         {service ? <>
-          <div><dt>Última revisión</dt><dd>{formatMoment(service.evaluatedAt)}</dd></div>
-           <div><dt>Antigüedad</dt><dd>{age ? formatDuration(age.ageMs) : 'Sin información'}</dd></div>
-          <div><dt>Conexión con Firebase</dt><dd>{monitor.connection}</dd></div>
-          <div><dt>Recorridos activos en la última revisión</dt><dd>{service.status !== 'ok' ? 'Sin confirmar'
+          <div><dt>Firebase</dt><dd>{monitor.connection}</dd></div>
+          <div><dt>Última revisión</dt><dd title={formatMoment(service.evaluatedAt)}>{formatLimaMoment(service.evaluatedAt, now)}</dd></div>
+          <div><dt>Antigüedad</dt><dd>{age ? formatDuration(age.ageMs) : 'Sin información'}</dd></div>
+          <div><dt>Buses activos</dt><dd>{service.status !== 'ok' ? 'Sin confirmar'
             : service.activeBuses.length ? service.activeBuses.join(', ') : 'Ninguno observado'}</dd></div>
           {service.invalidBuses.length ? <div><dt>Placas con datos inválidos</dt><dd>{service.invalidBuses.join(', ')}</dd></div> : null}
-         </> : <div><dt>Última revisión</dt><dd>Sin comprobación de servicio</dd></div>}
+        </> : <div><dt>Última revisión</dt><dd>Sin comprobación de servicio</dd></div>}
         <div><dt>Incidentes abiertos</dt><dd><Badge tone={openIncidents ? 'warning' : age?.old || queryFailed ? 'neutral' : 'success'}>{openIncidents}</Badge></dd></div>
       </dl>
-      <p className="pulso-footnote">{age?.old || queryFailed
-        ? 'Conexión observada en la última revisión guardada; no confirma el acceso actual. ' : ''}
-        PULSO revisa las ubicaciones cada minuto y registra el resultado.</p>
+      {age?.old || queryFailed ? <p className="pulso-footnote">Conexión observada en la última revisión guardada; no confirma el acceso actual.</p> : null}
     </div>
   </Card>;
 }
@@ -81,9 +76,13 @@ function BusPanel({ bus, receivedAt, now, savedOnly, visible, canStop, retain }:
   const uncertain = age.old || savedOnly;
   const label = stateLabels[state.classification];
   const [elapsed, elapsedNote] = trip?.elapsed.split(' (') ?? [];
+  const start = state.observedTripStartedAt;
+  const description = uncertain ? 'Según la última revisión guardada; falta confirmar la situación actual.'
+    : tripLabels[state.classification].description;
+  const showDescription = uncertain || inactive || label.tone !== 'success';
   return <Card className={`pulso-panel pulso-command pulso-panel--${uncertain ? 'warning' : label.tone}`}>
     <header className="card-header pulso-command-heading"><h2>
-      <span className="pulso-kicker">{visible ? 'Estado del recorrido' : 'Detención remota'}</span>
+      <span className="pulso-kicker">{visible ? 'Recorrido actual' : 'Detención remota'}</span>
       {' '}<span className="pulso-plate">{bus.busId}</span>
     </h2><Icon name="bus" size={24} /></header>
     <div className="card-body">
@@ -93,27 +92,36 @@ function BusPanel({ bus, receivedAt, now, savedOnly, visible, canStop, retain }:
       <div className="pulso-status">
         <span className="pulso-status-icon"><Icon name={inactive ? 'bus' : label.tone === 'success' && !uncertain ? 'checkCircle' : 'info'} size={24} /></span>
         <div><h3>{uncertain ? 'Último estado: ' : ''}{tripLabels[state.classification].label}</h3>
-          <p>{uncertain ? 'Según la última revisión guardada; falta confirmar la situación actual.' : tripLabels[state.classification].description}</p></div>
+          {showDescription ? <p>{description}</p> : null}</div>
       </div>
-      <dl className="pulso-details pulso-trip-metrics">
-        {state.monitoringActive && !inactive ? <>
-          {state.observedTripStartedAt != null ? <div className="pulso-elapsed"><dt>Tiempo de recorrido</dt>
-            <dd><strong>{elapsed}</strong>{elapsedNote ? <span className="pulso-detail-note"> ({elapsedNote}</span> : null}</dd></div> : null}
-          <div><dt>Inicio observado</dt><dd>{state.observedTripStartedAt == null ? 'Inicio no determinado' : trip?.start}</dd></div>
-        </> : null}
-        <div><dt>Última publicación del bus</dt><dd>{formatMoment(state.publicationTimestamp)}</dd></div>
+      {state.monitoringActive && !inactive ? <div className="pulso-trip-timing">
+        {start != null ? <div className="pulso-trip-duration">
+          <span className="pulso-trip-duration-label">Duración</span>
+          <strong>{elapsed}</strong>
+          {elapsedNote ? <span className="pulso-trip-duration-note"> ({elapsedNote}</span> : null}
+        </div> : <p className="pulso-footnote">No hay un inicio confiable para calcular la duración.</p>}
+        <dl className="pulso-trip-times">
+          <div><dt>Inicio observado</dt><dd title={start == null ? undefined : formatMoment(start)}>{start == null
+            ? 'Inicio no determinado' : formatLimaMoment(start, now)}</dd></div>
+          <div><dt>Última publicación del bus</dt><dd title={state.publicationTimestamp == null ? undefined
+            : formatMoment(state.publicationTimestamp)}>{formatLimaMoment(state.publicationTimestamp, now)}</dd></div>
+        </dl>
+      </div> : <dl className="pulso-trip-times pulso-trip-times--inactive">
+        <div><dt>Última publicación del bus</dt><dd title={state.publicationTimestamp == null ? undefined
+          : formatMoment(state.publicationTimestamp)}>{formatLimaMoment(state.publicationTimestamp, now)}</dd></div>
         {inactive ? <div><dt>Detención</dt><dd>{state.classification === 'inactive-finalized' ? 'Con evidencia registrada' : 'Declarada'}
           {state.classification === 'inactive-unconfirmed' ? <span className="pulso-detail-note">Sin verificación independiente</span> : null}</dd></div> : null}
-      </dl>
-      {state.monitoringActive && !inactive ? <p className="pulso-footnote">{state.observedTripStartedAt == null
-        ? 'No hay un inicio confiable para calcular la duración.'
-        : 'Desde la primera observación activa de PULSO. Incluye interrupciones; no mide transmisión GPS continua.'}</p> : null}
-      <details className="pulso-technical"><summary>Detalle del estado registrado</summary>
-        <p>{label.label}</p>
+      </dl>}
+      <details className="pulso-technical"><summary>Detalles técnicos</summary>
         <dl className="pulso-details">
+          <div><dt>Estado registrado</dt><dd>{label.label}</dd></div>
           <div><dt>Declaración del recorrido</dt><dd>{state.declaredActive === null ? 'Desconocida' : state.declaredActive ? 'Activo' : 'Inactivo'}</dd></div>
           <div><dt>Vigilancia registrada</dt><dd>{state.monitoringActive ? 'Activa' : 'Inactiva'}</dd></div>
+          {start != null ? <div><dt>Inicio observado (completo)</dt><dd>{formatMoment(start)}</dd></div> : null}
+          <div><dt>Última publicación (completa)</dt><dd>{formatMoment(state.publicationTimestamp)}</dd></div>
         </dl>
+        {state.monitoringActive && !inactive ? <p className="pulso-footnote">Desde la primera observación activa de PULSO.
+          {' '}Incluye interrupciones; no mide transmisión GPS continua.</p> : null}
       </details>
       </> : null}
       <RemoteStopControl busId={bus.busId} active={canStop} now={now} retain={retain} />
@@ -178,10 +186,10 @@ export function PulsoScreen() {
   const multiple = activeBuses.length > 1;
   const idle = service?.status === 'ok' && visibleBuses.length === 0;
   const noData = data !== null && service === null && buses.length === 0;
+  const incidentsConfirmed = !error && service?.status === 'ok' && !serviceAgeValue?.old;
   return <div className="pulso-screen">
     <div className="pulso-toolbar">
-      <div><p className="pulso-kicker">Monitor de seguimiento</p>
-        <p className="text-muted">Consulta de registros cada 60 s · Horas de Lima</p></div>
+      <p className="pulso-toolbar-note">Actualización cada minuto</p>
       <Button type="button" variant="secondary" size="sm" disabled={refreshing}
         onClick={() => refresh.current()} icon={<Icon name="clock" size={16} />}>
         {refreshing ? 'Consultando…' : 'Actualizar'}
@@ -211,22 +219,20 @@ export function PulsoScreen() {
           canStop={!!data && !error && service?.status === 'ok' && activeBuses.includes(bus.busId) && bus.observedState?.declaredActive === true}
            retain={() => setStopBuses(previous => previous.some(item => item.busId === bus.busId) ? previous : [...previous, bus])} />)}
         {data ? <ServicePanel key="service" service={service} age={serviceAgeValue} monitor={monitor} queryFailed={!!error}
-          openIncidents={data.activeIncidents.length} /> : null}
+          openIncidents={data.activeIncidents.length} now={now} /> : null}
       </div>
       : null}
-    {data && (service || buses.length) ?
-       <Card className="pulso-incident-panel"><CardHeader title="Incidentes"
-        action={<Badge tone={data.activeIncidents.length ? 'warning' : (error || serviceAgeValue?.old) ? 'neutral' : 'success'}>{data.activeIncidents.length} {data.activeIncidents.length === 1 ? 'activo' : 'activos'}</Badge>} />
-        <div className="card-body">
-          <section aria-labelledby="pulso-active-title">
-            <h3 id="pulso-active-title">{data.activeIncidents.length ? 'Incidentes activos' : 'Sin incidentes activos'}</h3>
-            <p className="pulso-footnote">{data.activeIncidents.length ? 'Permanecían abiertos en la última revisión.' : 'No hay problemas abiertos en los registros consultados.'}</p>
-            {data.activeIncidents.length ? <IncidentList incidents={data.activeIncidents} /> : null}
-          </section>
-        </div>
-      </Card>
-      : null}
+    {data && (service || buses.length) ? <section className="pulso-active-incidents" aria-labelledby="pulso-active-title">
+      {data.activeIncidents.length ? <Card className="pulso-incident-panel pulso-panel--warning">
+        <CardHeader title="Incidentes activos" action={<Badge tone="warning">{data.activeIncidents.length}</Badge>} />
+        <div className="card-body"><h3 id="pulso-active-title" className="pulso-visually-hidden">Incidentes activos</h3>
+          <IncidentList incidents={data.activeIncidents} /></div>
+      </Card> : <p id="pulso-active-title" className={`pulso-clear${incidentsConfirmed ? '' : ' pulso-clear--uncertain'}`}>
+        <Icon name={incidentsConfirmed ? 'checkCircle' : 'info'} size={18} />
+        <span>{incidentsConfirmed ? 'Sin incidentes activos' : 'Sin incidentes activos en la última revisión guardada'}</span>
+      </p>}
+    </section> : null}
     {data ? <HistoryPanel trips={data.trips}
-      incidents={service || buses.length ? data.recentIncidents : undefined} /> : null}
+      incidents={service || buses.length ? data.recentIncidents : undefined} now={now} /> : null}
   </div>;
 }

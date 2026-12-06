@@ -142,7 +142,7 @@ test('el historial coexiste con la detención remota y distingue ausencia, null 
     [null, 'Historial no disponible'],
     [[], 'Sin recorridos cerrados registrados'],
     [[{ id: 'closed-trip', busId: 'BUS-02', startedAt: 1_800_000_000_000, endedAt: 1_800_000_060_000,
-      durationMs: 60_000, incidentCount: 0 }], 'Bus BUS-02'],
+      durationMs: 60_000, incidentCount: 0 }], 'Recorridos cerrados'],
   ] as const) {
     await browser.evaluate(`window.stopTest.setTrips(${JSON.stringify(value)})`);
     await click('Actualizar');
@@ -150,9 +150,11 @@ test('el historial coexiste con la detención remota y distingue ausencia, null 
     await shows(message);
     await browser.waitFor(`${button('Detener recorrido')}?.disabled === false`);
   }
-  const headings = await browser.evaluate<string[]>(`[...document.querySelectorAll('h2')].map(h => h.textContent.trim())`);
-  assert.ok(headings.includes('Incidentes'));
-  assert.ok(headings.indexOf('Historial de recorridos') > headings.indexOf('Incidentes'));
+  await click('Detalle');
+  await shows('Bus BUS-02');
+  const tabs = await browser.evaluate<string[]>(`[...document.querySelectorAll('.pulso-history-tabs button')].map(b => b.textContent.trim())`);
+  assert.deepEqual(tabs, ['Recorridos', 'Incidentes']);
+  assert.equal(await browser.evaluate('!!document.querySelector(".pulso-stop") && !!document.querySelector("#pulso-trips")'), true);
 });
 
 for (const [field, value] of [['runId', 'B'.repeat(20)], ['pilotUid', 'otro-piloto']]) {

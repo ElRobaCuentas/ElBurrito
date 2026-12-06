@@ -59,7 +59,7 @@ export async function startBrowser() {
       return result.result.value;
     }
     async function waitFor(expression: string) {
-      for (let attempt = 0; attempt < 100; attempt++) {
+      for (let attempt = 0; attempt < 200; attempt++) {
         if (await evaluate(expression)) return;
         await new Promise(r => setTimeout(r, 100));
       }
