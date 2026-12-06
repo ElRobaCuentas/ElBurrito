@@ -111,10 +111,14 @@ def classification_for_mode(mode: ExecutionMode) -> DataClassification:
 
 
 def storage_path_for(mode: ExecutionMode) -> Path:
-    """Resuelve el almacenamiento canónico sin depender del directorio actual."""
+    """Resuelve el almacenamiento canónico sin depender del directorio actual.
+
+    Se resuelve el directorio, pero no el nombre final del archivo. Así una base
+    enlazada simbólicamente no puede ocultarse detrás de la ruta canónica.
+    """
     if not isinstance(mode, ExecutionMode):
         raise ConfigurationError(f"Modo inválido: {mode!r}.")
-    return (DATA_DIR / _STORAGE_FILENAMES[mode]).resolve(strict=False)
+    return DATA_DIR.resolve(strict=False) / _STORAGE_FILENAMES[mode]
 
 
 def _normalized(path: Path) -> str:

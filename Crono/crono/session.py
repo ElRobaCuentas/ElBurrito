@@ -70,7 +70,13 @@ class CollectionSession:
             )
 
     def is_eligible_for_training(self) -> bool:
-        """Solo una sesión operativa aceptada puede entrenar el modelo."""
+        """Predicado preliminar en memoria; no consulta la base.
+
+        Solo indica que la sesión, tal como se construyó, cumple modo,
+        clasificación y estado. El criterio obligatorio para entrenamiento es
+        ``TelemetryStore.is_session_eligible_for_training()``, que además exige
+        que la sesión esté cerrada (``ended_at`` no nulo) y persistida.
+        """
         return (
             self.mode is ExecutionMode.OPERATIVO
             and self.classification is DataClassification.OPERATIONAL
