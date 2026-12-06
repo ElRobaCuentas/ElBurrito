@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { getPulso, parsePulsoData, PulsoQueryError } from '../src/features/pulso/services/pulso_service.ts';
-import { checkAge, formatDuration, formatMoment, servicePresentation, observedTripDetails, stateLabels, tripLabels } from '../src/features/pulso/pulsoPresentation.ts';
+import { barRatio, checkAge, dayParts, formatClock, formatDayLabel, formatDuration, formatLimaMoment, formatMoment,
+  groupTripsByDate, historyPeriodLabels, observedTripDetails, periodRange, servicePresentation, stateLabels, tripLabels } from '../src/features/pulso/pulsoPresentation.ts';
 import { readPulsoApiUrl } from '../src/shared/config/env.ts';
 import { tripDurationClass, tripHistory } from '../src/features/pulso/pulsoPresentation.ts';
 
@@ -127,11 +128,12 @@ describe('presentación sin reevaluar el seguimiento', () => {
   it('separa el estado del recorrido de la revisión del monitor y sus fallos', () => {
     const service = parsePulsoData(observed).service!;
     assert.equal(tripLabels['inactive-unconfirmed'].label, 'Bus fuera de recorrido');
-    assert.equal(tripLabels['active-publishing'].label, 'Seguimiento funcionando');
+    assert.equal(tripLabels['active-publishing'].label, 'Seguimiento activo');
     assert.equal(tripLabels['active-publication-stale'].label, 'Seguimiento interrumpido');
     assert.equal(tripLabels['recovering-confirmed'].label, 'Recuperación confirmada');
     assert.equal(tripLabels['source-unavailable'].label, 'Estado del recorrido sin confirmar');
     assert.equal(servicePresentation(service, false, false).label, 'Revisión reciente');
+    assert.equal(servicePresentation(service, false, false).connection, 'Consulta correcta');
     assert.equal(servicePresentation(service, true, false).label, 'Sin revisión reciente');
     assert.equal(servicePresentation(service, false, true).label, 'Última revisión guardada');
     const failed = servicePresentation({ ...service, status: 'unavailable' }, false, false);
@@ -188,5 +190,44 @@ describe('presentación sin reevaluar el seguimiento', () => {
     assert.equal(formatDuration(0), '0 s');
     assert.equal(formatDuration(180001), '3 min 0 s');
     assert.equal(formatDuration(3661000), '1 h 1 min');
+    assert.equal(formatDuration(25 * 3_600_000), '25 h 0 min');
+    assert.equal(formatMoment(Date.parse('2026-12-05T17:47:07Z')), '05/12/2026, 12:47:07');
+  });
+  it('calcula periodos de Lima y barras proporcionales al máximo sin tope de 24 horas', () => {
+    const now = Date.parse('2026-12-05T15:00:00Z');
+    assert.deepEqual(periodRange('today', now), { from: '2026-12-05', to: '2026-12-05', invalid: false });
+    assert.deepEqual(periodRange('last7', now), { from: '2026-11-29', to: '2026-12-05', invalid: false });
+    assert.deepEqual(periodRange('last30', now), { from: '2026-11-06', to: '2026-12-05', invalid: false });
+    assert.deepEqual(periodRange('month', now), { from: '2026-12-01', to: '2026-12-05', invalid: false });
+    assert.deepEqual(periodRange('all', now), { from: '', to: '', invalid: false });
+    assert.deepEqual(periodRange('custom', now, '2026-12-04', '2026-12-02'),
+      { from: '2026-12-04', to: '2026-12-02', invalid: true });
+    assert.deepEqual(periodRange('custom', now, '2026-12-01', '2026-12-05'),
+      { from: '2026-12-01', to: '2026-12-05', invalid: false });
+    assert.equal(historyPeriodLabels.last7, 'Últimos 7 días');
+    assert.equal(formatDayLabel('2026-12-05'), 'Sábado, 5 de diciembre');
+    assert.deepEqual(dayParts('2026-12-05'), { short: '5 dic.', weekday: 'sáb', full: 'Sábado, 5 de diciembre' });
+    assert.equal(barRatio(90, 120), 0.75);
+    assert.equal(barRatio(120, 120), 1);
+    assert.equal(barRatio(180, 120), 1);
+    assert.equal(barRatio(0, 0), 0);
+    assert.equal(formatDuration(30 * 3_600_000), '30 h 0 min');
+  });
+  it('agrupa por fecha de inicio en Lima, conserva la clasificación e indica el cruce de medianoche', () => {
+    const start = Date.parse('2026-12-05T23:50:00-05:00');
+    const end = Date.parse('2026-12-06T00:20:00-05:00');
+    const night = { id: 'night', busId: 'TEST', startedAt: start, endedAt: end, durationMs: end - start, incidentCount: 0 };
+    const dayStart = Date.parse('2026-12-04T10:00:00-05:00');
+    const day = { id: 'day', busId: 'OTHER', startedAt: dayStart, endedAt: dayStart + 3_600_000,
+      durationMs: 3_600_000, incidentCount: 1 };
+    const history = tripHistory([night, day], '', '', '');
+    const groups = groupTripsByDate(history.records);
+    assert.deepEqual(groups.map(group => group.date), ['2026-12-05', '2026-12-04']);
+    assert.deepEqual(groups[0].trips.map(trip => trip.id), ['night']);
+    assert.equal(history.records.find(trip => trip.id === 'day')?.label, 'Parcial');
+    assert.equal(formatClock(start, false), '23:50');
+    assert.equal(formatLimaMoment(start, start, false), '23:50');
+    assert.equal(formatLimaMoment(end, start, false), '6 dic. · 00:20');
+    assert.equal(formatLimaMoment(null, start), 'Sin información');
   });
 });

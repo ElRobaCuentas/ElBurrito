@@ -226,13 +226,13 @@ describe('PULSO: refresco en navegador con reloj controlado y StrictMode', () =>
     await browser.evaluate('window.polling.mount()');
     const scenarios = [
       { name: 'inactive', state: { classification: 'inactive-unconfirmed', monitoringActive: false, declaredActive: false, observedTripStartedAt: null }, busIncidents: [{ id: 'pending', kind: 'tracking-interrupted', openedAt: 1000, updatedAt: 1000, closedAt: null, closeReason: null, durationMs: null }], title: 'Bus fuera de recorrido' },
-      { name: 'active', state: { classification: 'active-publishing' }, title: 'Seguimiento funcionando' },
+      { name: 'active', state: { classification: 'active-publishing' }, title: 'Seguimiento activo' },
       { name: 'interrupted', state: { classification: 'active-publication-stale' }, title: 'Seguimiento interrumpido' },
       { name: 'recovering', state: { classification: 'recovering-pending' }, title: 'Seguimiento en recuperación' },
       { name: 'recovered', state: { classification: 'recovering-confirmed' }, title: 'Recuperación confirmada' },
       { name: 'unavailable', state: { classification: 'source-unavailable', declaredActive: null }, check: { sourceStatus: 'unavailable' }, title: 'Estado del recorrido sin confirmar' },
       { name: 'missing', state: { classification: 'insufficient-data', declaredActive: null, observedTripStartedAt: null }, check: { sourceStatus: 'missing' }, title: 'Información del recorrido incompleta' },
-      { name: 'invalid-snapshot', service: { status: 'invalid', activeBuses: [] }, title: 'Último estado: Seguimiento funcionando' },
+      { name: 'invalid-snapshot', service: { status: 'invalid', activeBuses: [] }, title: 'Último estado: Seguimiento activo' },
     ];
     for (const [i, scenario] of scenarios.entries()) {
       if (i) await refresh();
@@ -240,10 +240,10 @@ describe('PULSO: refresco en navegador con reloj controlado y StrictMode', () =>
       await browser.evaluate(`window.polling.respond(window.polling.requests.length - 1, 200, true, ${JSON.stringify(scenario)})`);
       await browser.waitFor(includes(scenario.title));
       await browser.waitFor('!![...document.querySelectorAll("button")].find(b => b.textContent === "Actualizar" && !b.disabled)');
-      assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-screen h2")].filter(h => h.getClientRects().length).map(h => h.textContent)'), ['Estado del recorrido POLLING-TEST', 'Estado de PULSO', 'Incidentes', 'Historial de recorridos']);
+      assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-screen h2")].filter(h => h.getClientRects().length).map(h => h.textContent)'), ['Recorrido actual POLLING-TEST', 'Servicio']);
       if (scenario.name === 'inactive') {
         assert.equal(await browser.evaluate(includes('No aplica')), false);
-        assert.equal(await browser.evaluate(includes('Tiempo de recorrido')), false);
+        assert.equal(await browser.evaluate(includes('DURACIÓN')), false);
         assert.ok(await browser.evaluate(includes('No se esperan nuevas ubicaciones.')));
         await browser.evaluate('document.querySelector(".pulso-technical summary").click()');
         assert.ok(await browser.evaluate(includes('Finalización no confirmada')));
@@ -256,11 +256,11 @@ describe('PULSO: refresco en navegador con reloj controlado y StrictMode', () =>
       }
       if (scenario.name === 'missing') {
         assert.ok(await browser.evaluate(includes('Inicio no determinado')));
-        assert.equal(await browser.evaluate(includes('Tiempo de recorrido')), false);
+        assert.equal(await browser.evaluate(includes('DURACIÓN')), false);
         assert.ok(await browser.evaluate(includes('Revisión reciente')));
       }
       if (scenario.name === 'invalid-snapshot') {
-        assert.ok(await browser.evaluate(includes('Recorridos activos en la última revisión')));
+        assert.ok(await browser.evaluate(includes('Buses activos')));
         assert.ok(await browser.evaluate(includes('Sin confirmar')));
         assert.ok(await browser.evaluate(includes('hasta la última comprobación guardada')));
       }
@@ -301,10 +301,11 @@ describe('PULSO: refresco en navegador con reloj controlado y StrictMode', () =>
     await browser.evaluate(`window.polling.respond(${next++}, 200, true, ${JSON.stringify({ data })})`);
     await browser.waitFor(includes('Anomalía: más de un bus marcado como activo'));
     const headings = await browser.evaluate('[...document.querySelectorAll(".pulso-summary h2")].map(h => h.textContent)');
-    assert.deepEqual(headings, ['Estado del recorrido ACTIVO', 'Estado del recorrido OTRO',
-      'Estado del recorrido VIGILADO', 'Estado del recorrido PENDIENTE', 'Estado de PULSO']);
-    assert.ok(await browser.evaluate(includes('Bus ARCHIVADO')));
-    await browser.evaluate(`(() => { const select = document.querySelector('#pulso-trip-class'); select.value = 'Parcial'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    assert.deepEqual(headings, ['Recorrido actual ACTIVO', 'Recorrido actual OTRO',
+      'Recorrido actual VIGILADO', 'Recorrido actual PENDIENTE', 'Servicio']);
+    await browser.evaluate(`[...document.querySelectorAll('.pulso-detail-toggle')].find(b => b.textContent === 'Detalle')?.click()`);
+    await browser.waitFor(includes('Bus ARCHIVADO'));
+    await browser.evaluate(`(() => { const select = document.querySelector('#pulso-trip-period'); select.value = 'today'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await browser.waitFor(includes('Sin coincidencias'));
     await browser.evaluate('document.querySelector(\'[aria-controls="pulso-incident-history"]\').click()');
     await browser.waitFor(includes('Bus ANTIGUO'));
@@ -331,7 +332,7 @@ describe('PULSO: refresco en navegador con reloj controlado y StrictMode', () =>
     const idle = { ...data, service: { ...service, activeBuses: [] }, buses: [data.buses[4]], activeIncidents: [] };
     await browser.evaluate(`window.polling.respond(${next}, 200, true, ${JSON.stringify({ data: idle })})`);
     await browser.waitFor(includes('Sin recorridos activos'));
-    assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-summary h2")].map(h => h.textContent)'), ['Estado de PULSO']);
+    assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-summary h2")].map(h => h.textContent)'), ['Servicio']);
     await browser.evaluate('document.querySelector(\'[aria-controls="pulso-incident-history"]\').click()');
     assert.ok(await browser.evaluate(includes('Bus ANTIGUO')));
     await browser.evaluate('window.polling.leave()');

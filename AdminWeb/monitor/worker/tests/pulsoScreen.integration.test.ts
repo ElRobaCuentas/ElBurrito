@@ -145,17 +145,23 @@ describe('Central → proxy Vite → Worker real → misma D1 local', { timeout:
     await evaluate({ isActive: true, timestamp: Date.now() });
     const before = await snapshot();
     await click('Actualizar');
-    await click('Incidentes históricos');
+    await click('Incidentes');
     await browser.waitFor(includes('Sin incidentes registrados'));
     await browser.waitFor(includes('Sin incidentes activos'));
-    assert.ok(await browser.evaluate(includes('Seguimiento funcionando')));
+    assert.ok(await browser.evaluate(includes('Seguimiento activo')));
     assert.ok(await browser.evaluate(includes('Inicio observado')));
-    assert.ok(await browser.evaluate(includes('Tiempo de recorrido')));
+    assert.ok(await browser.evaluate(includes('DURACIÓN')));
     assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".pulso-screen h2")].filter(h => h.getClientRects().length).map(h => h.textContent)'),
-      ['Estado del recorrido SCREEN-INTEGRATION', 'Estado de PULSO', 'Incidentes', 'Historial de incidentes']);
+      ['Recorrido actual SCREEN-INTEGRATION', 'Servicio']);
     const start = (await db.prepare('SELECT observed_trip_started_at FROM tracking_state').first())?.observed_trip_started_at;
     assert.ok(typeof start === 'number');
-    assert.equal(await browser.evaluate(`document.querySelector('.pulso-command').innerText.includes(new Intl.DateTimeFormat('es-PE', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Lima' }).format(${start}))`), true);
+    assert.equal(await browser.evaluate(`(() => {
+      const details = document.querySelector('.pulso-command .pulso-technical');
+      details.open = true;
+      const expected = new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit',
+        day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(${start});
+      return details.innerText.includes(expected);
+    })()`), true);
     assert.equal(await snapshot(), before);
   });
   it('muestra abiertos y cerrados; mantiene los últimos 20 y no escribe ni evalúa al actualizar', async () => {
@@ -172,7 +178,7 @@ describe('Central → proxy Vite → Worker real → misma D1 local', { timeout:
     assert.ok(await browser.evaluate(includes('Abierto')));
     assert.ok(await browser.evaluate(includes('Cerrado')));
     assert.ok(await browser.evaluate(includes('Recorrido declarado inactivo')));
-    assert.ok(await browser.evaluate(includes('Duración registrada')));
+    assert.ok(await browser.evaluate(includes('DURACIÓN')));
     assert.equal(await snapshot(), before);
     assert.ok(requests.length > 0);
     assert.ok(requests.every(r => r.method === 'GET' && r.pathname === '/api/pulso'));
@@ -241,12 +247,12 @@ describe('Central → proxy Vite → Worker real → misma D1 local', { timeout:
     await db.prepare('UPDATE tracking_state SET observed_trip_started_at = NULL').run();
     await click('Actualizar');
     await browser.waitFor(includes('Inicio no determinado'));
-    assert.equal(await browser.evaluate(includes('Tiempo de recorrido')), false);
+    assert.equal(await browser.evaluate('document.querySelector(".pulso-command").innerText.includes("DURACIÓN")'), false);
     await evaluate({ isActive: false });
     await click('Actualizar');
     await browser.waitFor(includes('Sin recorridos activos'));
     assert.equal(await browser.evaluate('document.querySelector(".pulso-summary").innerText.includes("Inicio observado")'), false);
-    assert.equal(await browser.evaluate(includes('Tiempo de recorrido')), false);
+    assert.equal(await browser.evaluate('document.querySelector(".pulso-summary").innerText.includes("DURACIÓN")'), false);
     assert.equal(await browser.evaluate(includes('No aplica')), false);
     assert.equal((await db.prepare('SELECT observed_trip_started_at FROM tracking_state').first())?.observed_trip_started_at, null);
     await evaluate({ isActive: true, timestamp: Date.now() });
