@@ -72,6 +72,71 @@ La suite estándar es `npm test -- --runInBand --ci`.
 `jest.config.js` contiene las excepciones de transformación para React Native y
 las dependencias ESM; no requiere flags adicionales.
 
+## PILOTO de laboratorio para CRONO
+
+Las compilaciones `debug` de laboratorio usan el proyecto ficticio
+`demo-el-burrito-i03i04`, no la configuración operativa. Auth, RTDB y las
+lecturas REST usan el emulador local, sin fallback a producción. El manifiesto
+de laboratorio deshabilita la recolección y retira el registro de Crashlytics.
+No existe variante lab `release`.
+
+| Variante | Propiedades Gradle | Host desde Android |
+|----------|--------------------|-------------------|
+| Lab en emulador Android | `-PpilotLab=true` | `10.0.2.2`: Auth 9099 y RTDB 9000 |
+| Lab USB en teléfono físico | `-PpilotLab=true -PpilotLabUsb=true` | `localhost`: Auth 9099 y RTDB 9000 mediante `adb reverse` |
+
+Ambas variantes comparten `applicationId` `com.burritodriverapp.lab` y firma
+debug. Instalar una sobre la otra sustituye la aplicación y puede conservar su
+sesión Auth y PIN local; no son instalaciones independientes. El paquete
+operativo es `com.burritodriverapp`. El ajuste de `firebase.json` evita el
+remapeo automático de `localhost` en el SDK; la variante de emulador indica
+`10.0.2.2` explícitamente.
+
+### Procedimiento experimental USB
+
+El responsable ejecuta cada bloque desde la carpeta indicada, con un dispositivo
+USB autorizado y los requisitos de [FirebaseLab](../FirebaseLab/README.md#requisitos).
+Usar una instancia dedicada y mantener abiertos FirebaseLab y Metro durante la
+prueba. No ejecutar el seed directamente.
+
+1. Desde la raíz del monorepo, iniciar el escenario y esperar `Fixture T07-B listo`:
+
+   ```powershell
+   node FirebaseLab/lab.js t07-b
+   ```
+
+2. En otra terminal, desde `Driver/android/`, compilar el APK de laboratorio:
+
+   ```powershell
+   .\gradlew.bat assembleDebug "-PpilotLab=true" "-PpilotLabUsb=true"
+   ```
+
+3. Desde `Driver/`, comprobar el dispositivo, instalar el APK y establecer los
+   túneles (si hay varios dispositivos, seleccionar el correspondiente con `adb -s`):
+
+   ```powershell
+   adb devices
+   adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+   adb reverse tcp:9099 tcp:9099
+   adb reverse tcp:9000 tcp:9000
+   adb reverse tcp:8081 tcp:8081
+   adb reverse --list
+   ```
+
+4. Desde `Driver/`, iniciar Metro con `npm start`. En el teléfono, abrir
+   **PILOTO Lab USB**, ingresar con la cuenta ficticia del fixture, configurar o
+   desbloquear el PIN y conceder los permisos requeridos. La cuenta, el bus y
+   las condiciones de carga están en [FirebaseLab — T07-B](../FirebaseLab/README.md#escenario-t07-b-para-crono).
+5. Desde `Crono/`, iniciar `.\.venv\Scripts\python.exe -m collector collect --mode experimental`
+   antes de pulsar **INICIAR**. Al terminar, pulsar **DETENER** y cerrar el
+   recopilador con Ctrl+C; detener FirebaseLab con Ctrl+C en su terminal.
+   `isActive=false` no cierra por sí solo la sesión de CRONO.
+
+La prueba física T07-B se resume en la [bitácora de CRONO](../Crono/docs/BITACORA.md#2026-12-06--t07-b-validación-experimental-con-gps-físico).
+Antes de distribuir un nuevo APK operativo, corresponde compilarlo y verificar
+su identidad y firma según el [procedimiento de entrega](../docs/engineering/versioning-and-releases.md#4-compilar-y-verificar-el-artefacto).
+Esa verificación pendiente no bloquea T08.
+
 ## Estructura del Código
 
 ```

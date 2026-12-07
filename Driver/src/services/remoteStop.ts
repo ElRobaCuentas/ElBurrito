@@ -1,7 +1,7 @@
-import {NativeModules} from 'react-native';
 import auth from '@react-native-firebase/auth';
 import database, {type FirebaseDatabaseTypes} from '@react-native-firebase/database';
 import {withTimeout} from '../shared/utils/timeout';
+import {isPilotLab, pilotLabDatabaseOrigin} from './pilotLabEndpoint';
 
 const VERIFY_MS = 4000; // T01 exige más de 5 s de vigencia al servir la lectura.
 const IO_MS = 6000;
@@ -35,9 +35,8 @@ async function request(
       const user = auth().currentUser;
       if (!allowed() || user?.uid !== uid || typeof user.getIdToken !== 'function') { return; }
       const config = database().app.options;
-      const isPilotLab = NativeModules.PilotPin?.lab === true;
       const origin = isPilotLab
-        ? 'http://10.0.2.2:9000'
+        ? pilotLabDatabaseOrigin
         : config.databaseURL?.replace(/\/$/, '');
       if (!origin || (isPilotLab
         ? config.projectId !== 'demo-el-burrito-i03i04'

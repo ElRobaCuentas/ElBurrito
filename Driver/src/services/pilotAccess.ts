@@ -3,6 +3,9 @@ import { getApp } from '@react-native-firebase/app';
 import auth, { type FirebaseAuthTypes } from '@react-native-firebase/auth';
 import database from '@react-native-firebase/database';
 import { withTimeout } from '../shared/utils/timeout';
+import {isPilotLab, pilotLabDatabaseOrigin, pilotLabHost} from './pilotLabEndpoint';
+
+export {isPilotLab} from './pilotLabEndpoint';
 
 export type PinStatus = 'missing' | 'locked' | 'limited' | 'revoked';
 export const pinStore = NativeModules.PilotPin as {
@@ -13,7 +16,6 @@ export const pinStore = NativeModules.PilotPin as {
   verify(uid: string, pin: string): Promise<'unlocked' | 'incorrect' | 'limited' | 'revoked'>;
 } | undefined;
 
-export const isPilotLab = pinStore?.lab === true;
 const LAB_PROJECT = 'demo-el-burrito-i03i04';
 const readTimeout = 6000;
 let initialized = false;
@@ -22,8 +24,8 @@ export function initializePilotAuth() {
   if (initialized) return;
   if (isPilotLab) {
     if (getApp().options.projectId !== LAB_PROJECT) throw new Error('Configuración de laboratorio inválida.');
-    auth().useEmulator('http://10.0.2.2:9099');
-    database().useEmulator('10.0.2.2', 9000);
+    auth().useEmulator(`http://${pilotLabHost}:9099`);
+    database().useEmulator(pilotLabHost, 9000);
   }
   initialized = true;
 }
@@ -71,7 +73,7 @@ export async function readPilotAccess(user: PilotUser): Promise<PilotAccess> {
   let invalidBus = false;
   try {
     const token = await withTimeout(user.getIdToken(true), readTimeout);
-    const origin = isPilotLab ? 'http://10.0.2.2:9000' : getApp().options.databaseURL;
+    const origin = isPilotLab ? pilotLabDatabaseOrigin : getApp().options.databaseURL;
     if (!origin || (!isPilotLab && !origin.startsWith('https://'))) return {status: 'unavailable'};
     const query = `${isPilotLab ? `ns=${LAB_PROJECT}&` : ''}auth=${encodeURIComponent(token)}`;
     const read = async (path: string, readValue = false) => {

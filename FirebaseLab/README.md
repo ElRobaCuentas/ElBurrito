@@ -18,6 +18,7 @@ local `t04-local`. PILOTO puede usar la variante Android de laboratorio con `-Pp
 | `rules/i03-i04-t03-r01-piloto.rules.json` | Política histórica R01: programación mensual en transición. |
 | `rules/i03-i04-t03-r01-r03-piloto.rules.json` | Política histórica R03: autorización del dispositivo independiente de placa, con transición legada. |
 | [`rules/i03-i04-t03-r01-r03-r11-piloto.rules.json`](rules/i03-i04-t03-r01-r03-r11-piloto.rules.json) | R11: contrato vigente sin permisos del modelo legado. Ver [esquema](../docs/architecture/firebase-schema.md). `lab.js` aún no tiene un modo propio para R11. |
+| `rules/i03-i04-t03-r01-r03-r11-piloto-remote-stop.rules.json` | Copia local R11 con detención remota usada por T07-B; el modo `t07-b` la carga solo en RTDB Emulator. |
 
 En la política histórica T03, `/choferes` conserva la regla de ese modelo
 (administrador lee el catálogo; conductor lee su perfil mediante
@@ -218,6 +219,37 @@ en la terminal; no usar credenciales reales.
 El modo permanece abierto hasta **Ctrl+C en esa misma terminal**. No inicia
 AdminWeb ni cambia su conexión a Firebase. La URL que imprime el seed es
 solo una referencia: abrir AdminWeb normalmente no lo conecta al laboratorio.
+
+### Escenario T07-B para CRONO
+
+Desde la raíz del monorepo:
+
+```powershell
+node FirebaseLab/lab.js t07-b
+```
+
+El runner inicia una instancia nueva dedicada al proyecto
+`demo-el-burrito-i03i04`, comprueba que el hub pertenezca al proceso iniciado
+y que Auth, RTDB y hub usen los hosts y puertos esperados. Antes de escribir,
+`Crono/tests/t07_b_seed.mjs` exige Auth sin cuentas ni tenants, RTDB vacía y las
+reglas iniciales de `database.rules.json`. Una instancia ocupada, incompatible
+o de identidad incierta se rechaza. Mantener el laboratorio dedicado: esas
+comprobaciones y las escrituras no son una transacción frente a otros procesos.
+
+El fixture carga las reglas locales R11 de detención remota y crea la cuenta
+ficticia `crono-piloto@burrito.invalid`, el bus `CRONO-GPS-01` y el nombre
+visible `Ana Laboratorio` en el directorio del mes de Lima. La contraseña
+exclusivamente ficticia está en el propio seed. El fixture comprueba la
+autorización técnica y deja `/ubicacion_buses` vacío: **no publica GPS**.
+Mantener el runner abierto hasta terminar la prueba y detenerlo con Ctrl+C en
+su terminal. El seed no se ejecuta directamente ni debe apuntarse a un
+laboratorio existente.
+
+El procedimiento de compilación, ADB, Metro y recopilación está en
+[PILOTO — laboratorio para CRONO](../Driver/README.md#piloto-de-laboratorio-para-crono).
+La corrección T07-B-R01 obtuvo 12/12 pruebas focalizadas con escenarios
+simulados y una preparación real exitosa en emuladores locales temporales; no
+demuestra exclusión de escrituras por un proceso concurrente ajeno.
 
 ### Entorno T04 para el directorio de CENTRAL
 

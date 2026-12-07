@@ -33,7 +33,10 @@ class PilotPinModule(private val context: ReactApplicationContext) : ReactContex
   }
 
   override fun getName() = "PilotPin"
-  override fun getConstants(): Map<String, Any> = mapOf("lab" to BuildConfig.PILOT_LAB)
+  override fun getConstants(): Map<String, Any> = mapOf(
+    "lab" to BuildConfig.PILOT_LAB,
+    "labUsb" to BuildConfig.PILOT_LAB_USB,
+  )
 
   private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE)
   private fun file(uid: String): AtomicFile {

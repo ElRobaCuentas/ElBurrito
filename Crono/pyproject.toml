@@ -1,0 +1,7 @@
+[project]
+name = "crono"
+version = "0.1.0"
+description = "Aprendizaje del comportamiento del transporte universitario y predicción de tiempos de llegada."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
