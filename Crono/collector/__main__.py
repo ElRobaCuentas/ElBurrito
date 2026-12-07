@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import sys
 
+from crono.collector_lock import CollectorLockError, collection_lock
 from crono.config import ConfigurationError, ExecutionMode, resolve_config
 from storage import StorageError
 
 from collector.run import run_collector
+from collector.sse import StreamCloseError
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -41,10 +43,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error de configuración: {exc}", file=sys.stderr)
         return 2
     try:
-        summary = run_collector(config)
+        with collection_lock(config):
+            summary = run_collector(config)
     except KeyboardInterrupt:
         print("Recopilación interrumpida.", file=sys.stderr)
         return 130
+    except CollectorLockError as exc:
+        print(f"Recopilación no iniciada: {exc}", file=sys.stderr)
+        return 1
+    except StreamCloseError as exc:
+        print(f"Error de cierre: {exc}", file=sys.stderr)
+        return 1
     except StorageError as exc:
         print(f"Error de almacenamiento: {exc}", file=sys.stderr)
         for note in getattr(exc, "__notes__", ()):

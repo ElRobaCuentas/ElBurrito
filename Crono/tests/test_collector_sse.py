@@ -1,5 +1,6 @@
 import ssl
 import unittest
+from unittest import mock
 
 from collector.sse import (
     HTTPStatusError,
@@ -11,6 +12,7 @@ from collector.sse import (
     SSEMessageTooLarge,
     SSEMessageTimeout,
     SSEProtocolError,
+    StreamCloseError,
     TransientStreamError,
     TLSValidationError,
     stream_url,
@@ -152,6 +154,48 @@ class RedirectValidationTests(unittest.TestCase):
 
 
 class TransportTests(unittest.TestCase):
+    def test_pre_response_cleanup_retains_transient_cause(self):
+        connection = _FakeConnection(None)
+        factory, hosts = _factory([connection])
+        wire_error = OSError("lectura de cabeceras")
+        close_error = OSError("cierre de conexión")
+        with (mock.patch.object(connection, "getresponse", side_effect=wire_error),
+              mock.patch.object(connection, "close", side_effect=close_error) as close,
+              self.assertRaises(StreamCloseError) as caught):
+            HTTPSTransport(connection_factory=factory).connect(resolve_config("experimental"))
+        error = caught.exception
+        self.assertIsInstance(error.original_error, TransientStreamError)
+        self.assertIs(error.original_error.__cause__, wire_error)
+        self.assertIs(error.__cause__, error.original_error)
+        self.assertEqual(error.errors, (close_error,))
+        close.assert_called_once()
+        self.assertEqual(len(hosts), 1)
+
+    def test_redirect_cleanup_preserves_each_failure_and_does_not_follow(self):
+        config = resolve_config("operativo")
+        host = "example.test"
+        for valid in (False, True):
+            with self.subTest(valid=valid):
+                location = f"https://{host}/ubicacion_buses.json" if valid else "https://example.test/otra.json"
+                response = _FakeResponse(307, {"Location": location})
+                connection = _FakeConnection(response)
+                factory, hosts = _factory([connection])
+                response_error = OSError("cierre de respuesta")
+                connection_error = OSError("cierre de conexión")
+                with (mock.patch.object(response, "close", side_effect=response_error) as response_close,
+                      mock.patch.object(connection, "close", side_effect=connection_error) as connection_close,
+                      self.assertRaises(StreamCloseError) as caught):
+                    HTTPSTransport(redirect_hosts=frozenset({host}), connection_factory=factory).connect(config)
+                error = caught.exception
+                self.assertEqual(error.errors, (response_error, connection_error))
+                if valid:
+                    self.assertIsNone(error.original_error)
+                else:
+                    self.assertIsInstance(error.original_error, RedirectNotAllowed)
+                self.assertEqual(len(hosts), 1)
+                response_close.assert_called_once()
+                connection_close.assert_called_once()
+
     def test_experimental_redirect_rejected_even_with_allowed_host(self) -> None:
         config = resolve_config("experimental")
         location = stream_url(config).replace(":9000", "")

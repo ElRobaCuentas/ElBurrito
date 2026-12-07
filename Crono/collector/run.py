@@ -38,6 +38,7 @@ from collector.sse import (
     SSEMessageTimeout,
     SSEProtocolError,
     StreamCancelled,
+    StreamCloseError,
     StreamEnded,
     StreamInactivityTimeout,
     StreamReadTimeout,
@@ -59,11 +60,47 @@ class _Outcome(enum.Enum):
     PERMANENT = "permanent"
 
 
+class StreamState(enum.StrEnum):
+    DISCONNECTED = "disconnected"
+    CONNECTING = "connecting"
+    SYNCHRONIZING = "synchronizing"
+    CONNECTED = "connected"
+    RECONNECTING = "reconnecting"
+    CLOSING = "closing"
+    FAILED = "failed"
+
+
+class ClosureStatus(enum.StrEnum):
+    NOT_CREATED = "not_created"
+    OPEN = "open"
+    CONFIRMED = "confirmed"
+    UNCONFIRMED = "unconfirmed"
+
+
+@dataclass(frozen=True, slots=True)
+class CollectorProgress:
+    """Estado confirmado emitido en el hilo propietario de la recopilación."""
+
+    stream_state: StreamState
+    session_id: str | None
+    started_at: datetime | None
+    started_monotonic: float | None
+    ended_at: datetime | None
+    ended_monotonic: float | None
+    telemetry_inserted: int
+    interruptions: int
+    resumed: int
+    retry_at_monotonic: float | None
+    closure: ClosureStatus
+    stream_close_failed: bool
+    stream_failure_reason: str | None
+
+
 @dataclass(frozen=True, slots=True)
 class CollectorSummary:
     """Resumen observable de una ejecución del recopilador."""
 
-    session_id: str
+    session_id: str | None
     mode: ExecutionMode
     stopped_reason: str
     connections: int
@@ -243,6 +280,7 @@ def _consume_connection(
     clock: Callable[[], datetime],
     stop_event: threading.Event,
     accept_baseline: Callable[[int], None],
+    observations_processed: Callable[[], None],
 ) -> tuple[_Outcome, BaseException | None]:
     decoder = SSEDecoder()
     replica = StateReplica()
@@ -313,6 +351,7 @@ def _consume_connection(
                     stats=stats,
                     clock=clock,
                 )
+                observations_processed()
     except PermanentStreamError as exc:
         return _Outcome.PERMANENT, exc
     except TransientStreamError as exc:
@@ -326,6 +365,8 @@ def _finalize_safely(
     stats: _Stats,
     reason: str,
     now: datetime,
+    *,
+    stream_close_failed: bool,
 ) -> list[StorageError | sqlite3.Error]:
     errors: list[StorageError | sqlite3.Error] = []
     try:
@@ -340,7 +381,8 @@ def _finalize_safely(
                 )
                 store.record_event(
                     session.session_id, "session_summary", timestamp,
-                    {**stats.details(), "stopped_reason": reason},
+                    {**stats.details(), "stopped_reason": reason,
+                     **({"stream_close_failed": True} if stream_close_failed else {})},
                 )
     except (StorageError, sqlite3.Error) as exc:
         errors.append(exc)
@@ -360,18 +402,22 @@ def run_collector(
     sleep: Callable[[float], None] | None = None,
     output: Callable[[str], None] | None = None,
     stop_event: threading.Event | None = None,
+    observer: Callable[[CollectorProgress], None] | None = None,
 ) -> CollectorSummary:
-    """Recopila telemetría hasta una detención ordenada o un error definitivo."""
+    """Recopila hasta la detención o un error; las entradas reservan el bloqueo."""
     if not isinstance(config, RunConfig):
         raise TypeError("config debe ser una RunConfig válida.")
     transport = transport if transport is not None else HTTPSTransport()
     clock = clock if clock is not None else _utc_now
-    sleep = sleep if sleep is not None else time.sleep
     output = output if output is not None else print
     stop = stop_event if stop_event is not None else threading.Event()
+    wait = sleep if sleep is not None else stop.wait
 
     stats = _Stats()
+    if stop.is_set():
+        return CollectorSummary(None, config.mode, "stopped", **stats.details())
     session = _new_session(config, clock())
+    started_monotonic = time.monotonic()
     store = open_store(config)
     session_created = False
     reason = "stopped"
@@ -379,6 +425,37 @@ def run_collector(
     gap_active = False
     attempt = 0
     failure: BaseException | None = None
+    stream_close_error: StreamCloseError | None = None
+    stream_failure_reason: str | None = None
+    stream_state = StreamState.DISCONNECTED
+
+    def report(
+        state: StreamState | None = None,
+        *,
+        retry_at: float | None = None,
+        closure: ClosureStatus | None = None,
+        ended_at: datetime | None = None,
+        ended_monotonic: float | None = None,
+    ) -> None:
+        nonlocal stream_state
+        if state is not None:
+            stream_state = state
+        if observer is not None:
+            observer(CollectorProgress(
+                stream_state=stream_state,
+                session_id=session.session_id if session_created else None,
+                started_at=session.started_at if session_created else None,
+                started_monotonic=started_monotonic if session_created else None,
+                ended_at=ended_at,
+                ended_monotonic=ended_monotonic,
+                telemetry_inserted=stats.telemetry_inserted,
+                interruptions=stats.interruptions,
+                resumed=stats.resumed,
+                retry_at_monotonic=retry_at,
+                closure=closure or (ClosureStatus.OPEN if session_created else ClosureStatus.NOT_CREATED),
+                stream_close_failed=stream_close_error is not None,
+                stream_failure_reason=stream_failure_reason,
+            ))
 
     def accept_baseline(vehicle_count: int) -> None:
         nonlocal has_baseline, gap_active, attempt
@@ -399,59 +476,83 @@ def run_collector(
         has_baseline = True
         gap_active = False
         attempt = 0
+        report(StreamState.CONNECTED)
         output("Transmisión sincronizada con el snapshot de raíz.")
 
+    def reconnect(error: BaseException | None) -> None:
+        nonlocal gap_active, attempt
+        if stream_state is not StreamState.RECONNECTING:
+            report(StreamState.RECONNECTING)
+        if not gap_active:
+            _record_interruption(store, session.session_id, stats, clock, error, attempt + 1)
+            gap_active = True
+        attempt += 1
+        delay = _backoff_seconds(attempt)
+        output(f"Reconectando en {delay:.0f} s (intento {attempt}): {error}")
+        report(StreamState.RECONNECTING, retry_at=time.monotonic() + delay)
+        wait(delay)
+
+    def fail_stream(error: BaseException | None, code: str) -> None:
+        nonlocal reason, stream_failure_reason
+        reason = stream_failure_reason = code
+        report(StreamState.FAILED)
+        _record_failure(store, session.session_id, clock, error, reason)
+        output(f"Detención definitiva: {error}")
+
     try:
-        store.create_session(session)
-        session_created = True
-        store.record_event(
-            session.session_id,
-            "session_started",
-            _to_unix_ms(clock()),
-            {
-                "mode": config.mode.value,
-                "source": config.source.database_url,
-                "read_path": config.read_path,
-            },
-        )
-        output(
-            f"Sesión {session.session_id} iniciada en modo "
-            f"{config.mode.value}. Fuente: {stream_url(config)}. "
-            f"Base: {config.storage_path}."
-        )
-        while not stop.is_set():
+        if not stop.is_set():
+            with store.transaction():
+                store.create_session(session)
+                store.record_event(
+                    session.session_id,
+                    "session_started",
+                    _to_unix_ms(clock()),
+                    {
+                        "mode": config.mode.value,
+                        "source": config.source.database_url,
+                        "read_path": config.read_path,
+                    },
+                )
+            session_created = True
+            report()
+            output(
+                f"Sesión {session.session_id} iniciada en modo "
+                f"{config.mode.value}. Fuente: {stream_url(config)}. "
+                f"Base: {config.storage_path}."
+            )
+        while session_created and not stop.is_set():
+            report(StreamState.CONNECTING)
             try:
                 connection = transport.connect(
                     config, connect_timeout=CONNECT_TIMEOUT_SECONDS
                 )
+            except StreamCloseError as exc:
+                stream_close_error = exc
+                original = exc.original_error
+                if isinstance(original, PermanentStreamError):
+                    fail_stream(original, _permanent_reason(original))
+                elif isinstance(original, TransientStreamError):
+                    # El fallo precede a la limpieza: una parada posterior no lo borra.
+                    fail_stream(original, "connection")
+                else:
+                    reason = "interrupted" if isinstance(original, KeyboardInterrupt) else "error"
+                break
             except PermanentStreamError as exc:
-                reason = _permanent_reason(exc)
-                _record_failure(
-                    store, session.session_id, clock, exc, reason
-                )
-                output(f"Detención definitiva: {exc}")
+                fail_stream(exc, _permanent_reason(exc))
                 break
             except TransientStreamError as exc:
                 if stop.is_set():
                     break
-                if not gap_active:
-                    _record_interruption(
-                        store,
-                        session.session_id,
-                        stats,
-                        clock,
-                        exc,
-                        attempt + 1,
-                    )
-                    gap_active = True
-                attempt += 1
-                delay = _backoff_seconds(attempt)
-                output(f"Reconectando en {delay:.0f} s (intento {attempt}): {exc}")
-                sleep(delay)
+                reconnect(exc)
                 continue
 
             stats.connections += 1
+            consume_error: BaseException | None = None
+            stream_error: BaseException | None = None
+            stop_before_close = False
             try:
+                if not stop.is_set():
+                    report(StreamState.SYNCHRONIZING)
                 outcome, stream_error = _consume_connection(
                     connection=connection,
                     store=store,
@@ -460,51 +561,76 @@ def run_collector(
                     clock=clock,
                     stop_event=stop,
                     accept_baseline=accept_baseline,
+                    observations_processed=report,
                 )
+                stop_before_close = stop.is_set()
+                if outcome is _Outcome.PERMANENT:
+                    report(StreamState.FAILED)
+                elif outcome is _Outcome.TRANSIENT and not stop.is_set():
+                    report(StreamState.RECONNECTING)
+                else:
+                    report(StreamState.CLOSING)
+            except BaseException as exc:
+                consume_error = exc
+                raise
             finally:
                 try:
                     connection.close()
-                except Exception:
-                    pass
+                except BaseException as exc:
+                    errors = exc.errors if isinstance(exc, StreamCloseError) else (exc,)
+                    stream_close_error = StreamCloseError(errors, original_error=consume_error or stream_error)
 
-            if outcome is _Outcome.STOPPED:
-                break
             if outcome is _Outcome.PERMANENT:
-                reason = _permanent_reason(stream_error)
-                _record_failure(
-                    store, session.session_id, clock, stream_error, reason
-                )
-                output(f"Detención definitiva: {stream_error}")
+                fail_stream(stream_error, _permanent_reason(stream_error))
                 break
-            if stop.is_set():
+            if stream_close_error is not None:
+                if outcome is _Outcome.TRANSIENT and not stop_before_close:
+                    # La causa ya ocurrió antes de cerrar; una parada posterior no la borra.
+                    fail_stream(stream_error, "connection")
+                else:
+                    reason = "error"
                 break
-            if not gap_active:
-                _record_interruption(
-                    store,
-                    session.session_id,
-                    stats,
-                    clock,
-                    stream_error,
-                    attempt + 1,
-                )
-                gap_active = True
-            attempt += 1
-            delay = _backoff_seconds(attempt)
-            output(f"Reconectando en {delay:.0f} s (intento {attempt}): {stream_error}")
-            sleep(delay)
+            if outcome is _Outcome.STOPPED or stop.is_set():
+                break
+            reconnect(stream_error)
     except BaseException as exc:
         failure = exc
-        if isinstance(exc, KeyboardInterrupt):
-            reason = "interrupted"
-        elif isinstance(exc, (StorageError, sqlite3.Error)):
-            reason = "storage"
-        else:
-            reason = "error"
+        if stream_failure_reason is None:
+            if isinstance(exc, KeyboardInterrupt):
+                reason = "interrupted"
+            elif isinstance(exc, (StorageError, sqlite3.Error)):
+                reason = "storage"
+            else:
+                reason = "error"
     finally:
-        finalize_errors = _finalize_safely(
-            store, session, session_created, stats, reason, clock()
-        )
+        try:
+            report(StreamState.CLOSING)
+        finally:
+            ended_at = clock()
+            ended_monotonic = time.monotonic()
+            finalize_errors = _finalize_safely(
+                store, session, session_created, stats, reason, ended_at,
+                stream_close_failed=stream_close_error is not None,
+            )
+            closure = ClosureStatus.NOT_CREATED
+            if finalize_errors or stream_close_error is not None:
+                closure = ClosureStatus.UNCONFIRMED
+            elif session_created:
+                closure = ClosureStatus.CONFIRMED
+            report(
+                StreamState.FAILED if stream_failure_reason or stream_close_error else StreamState.DISCONNECTED,
+                closure=closure,
+                ended_at=ended_at if closure is ClosureStatus.CONFIRMED else None,
+                ended_monotonic=ended_monotonic if closure is ClosureStatus.CONFIRMED else None,
+            )
 
+    if stream_close_error is not None:
+        if failure is None or isinstance(failure, KeyboardInterrupt):
+            for error in finalize_errors:
+                stream_close_error.add_note(f"Además falló el cierre SQLite: {error}")
+            raise stream_close_error from (stream_close_error.original_error or stream_close_error.errors[0])
+        cleanup_types = ", ".join(type(error).__name__ for error in stream_close_error.errors)
+        failure.add_note(f"{stream_close_error} Fallos de limpieza: {cleanup_types}.")
     if finalize_errors and (failure is None or isinstance(failure, KeyboardInterrupt)):
         error = StorageError("No se pudo completar el cierre del recopilador.")
         for cause in finalize_errors:
@@ -522,7 +648,7 @@ def run_collector(
                 add_note(f"Además falló el cierre: {error}")
         raise failure
     return CollectorSummary(
-        session_id=session.session_id,
+        session_id=session.session_id if session_created else None,
         mode=config.mode,
         stopped_reason=reason,
         **stats.details(),

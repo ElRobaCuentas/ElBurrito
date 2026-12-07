@@ -367,19 +367,29 @@ def validate_redirect_url(
     )
 
 
-def _close_connection(connection: object) -> None:
-    try:
-        connection.close()  # type: ignore[attr-defined]
-    except Exception:
-        pass
+class StreamCloseError(RuntimeError):
+    """La limpieza SSE no pudo confirmarse: conserva sus fallos y la causa previa."""
+
+    def __init__(
+        self, errors: tuple[BaseException, ...], *, original_error: BaseException | None = None,
+    ) -> None:
+        super().__init__("No se pudo confirmar el cierre de la conexión SSE.")
+        self.errors = errors
+        self.original_error = original_error
 
 
-def _close_response(response: object, connection: object) -> None:
-    try:
-        response.close()  # type: ignore[attr-defined]
-    except Exception:
-        pass
-    _close_connection(connection)
+def _close_resources(
+    connection: object, response: object | None, *, original_error: BaseException | None = None,
+) -> None:
+    errors: list[BaseException] = []
+    for resource in (response, connection):
+        if resource is not None:
+            try:
+                resource.close()  # type: ignore[attr-defined]
+            except BaseException as exc:
+                errors.append(exc)
+    if errors:
+        raise StreamCloseError(tuple(errors), original_error=original_error) from (original_error or errors[0])
 
 
 class _HTTPSSEConnection:
@@ -414,7 +424,7 @@ class _HTTPSSEConnection:
         return chunk
 
     def close(self) -> None:
-        _close_response(self._response, self._connection)
+        _close_resources(self._connection, self._response)
 
 
 class HTTPSTransport:
@@ -472,6 +482,7 @@ class HTTPSTransport:
             connection = self._new_connection(
                 host, port, connect_timeout, use_tls
             )
+            response = None
             try:
                 try:
                     connection.connect()  # type: ignore[attr-defined]
@@ -506,7 +517,6 @@ class HTTPSTransport:
                 status = response.status  # type: ignore[attr-defined]
                 if status == _REDIRECT_STATUS:
                     location = response.getheader("Location")  # type: ignore[attr-defined]
-                    _close_response(response, connection)
                     if redirects >= MAX_REDIRECTS:
                         raise RedirectNotAllowed(
                             "Se superó el máximo de redirecciones."
@@ -518,9 +528,7 @@ class HTTPSTransport:
                     url = validate_redirect_url(
                         config, location, self._redirect_hosts
                     )
-                    redirects += 1
-                    continue
-                if status != 200:
+                elif status != 200:
                     if status in (408, 425, 429) or 500 <= status <= 599:
                         raise TransientStreamError(f"HTTP {status}.")
                     if status in (401, 403):
@@ -528,12 +536,16 @@ class HTTPSTransport:
                             f"Lectura rechazada por permisos (HTTP {status})."
                         )
                     raise HTTPStatusError(status)
-                content_type = response.getheader("Content-Type") or ""  # type: ignore[attr-defined]
-                if not content_type.lower().startswith("text/event-stream"):
-                    raise PermanentStreamError(
-                        "La respuesta no es text/event-stream."
-                    )
-                return _HTTPSSEConnection(connection, response, sock)
-            except BaseException:
-                _close_connection(connection)
+                else:
+                    content_type = response.getheader("Content-Type") or ""  # type: ignore[attr-defined]
+                    if not content_type.lower().startswith("text/event-stream"):
+                        raise PermanentStreamError(
+                            "La respuesta no es text/event-stream."
+                        )
+                    return _HTTPSSEConnection(connection, response, sock)
+            except BaseException as exc:
+                _close_resources(connection, response, original_error=exc)
                 raise
+            # Un salto válido solo se sigue si el intento anterior se cerró sin errores.
+            _close_resources(connection, response)
+            redirects += 1
