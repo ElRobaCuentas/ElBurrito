@@ -651,16 +651,8 @@ class TelemetryStore:
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._verify_existing()
 
-    def _table_exists(self, name: str) -> bool:
-        connection = self._require_connection()
-        row = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-            (name,),
-        ).fetchone()
-        return row is not None
-
-    def _read_metadata(self) -> dict[str, str]:
-        connection = self._require_connection()
+    @staticmethod
+    def _read_metadata(connection: sqlite3.Connection) -> dict[str, str]:
         try:
             rows = connection.execute(
                 "SELECT key, value FROM store_metadata"
@@ -673,6 +665,16 @@ class TelemetryStore:
 
     def _verify_existing(self) -> None:
         connection = self._require_connection()
+        self._verify_identity_and_schema(connection, self._config)
+        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise StorageIntegrityError(
+                "La base existente contiene violaciones de integridad "
+                "referencial."
+            )
+
+    @staticmethod
+    def _verify_identity_and_schema(connection: sqlite3.Connection, config: RunConfig) -> None:
         try:
             application_id = connection.execute(
                 "PRAGMA application_id"
@@ -691,13 +693,9 @@ class TelemetryStore:
             raise StorageSchemaError(
                 f"Versión de esquema no soportada: {user_version}."
             )
-        if not self._table_exists("store_metadata"):
-            raise StorageSchemaError(
-                "La base existente no contiene metadatos de identidad."
-            )
-
-        metadata = self._read_metadata()
-        expected = _expected_metadata(self._config)
+        TelemetryStore._verify_required_schema(connection)
+        metadata = TelemetryStore._read_metadata(connection)
+        expected = _expected_metadata(config)
         if (
             metadata.get("schema_name") != expected["schema_name"]
             or metadata.get("schema_version") != expected["schema_version"]
@@ -715,19 +713,11 @@ class TelemetryStore:
             if metadata.get(key) != expected[key]:
                 raise StorageIdentityError(
                     f"La identidad almacenada no corresponde al modo "
-                    f"{self._config.mode.value}: {key}."
+                    f"{config.mode.value}: {key}."
                 )
 
-        self._verify_required_schema()
-        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
-        if violations:
-            raise StorageIntegrityError(
-                "La base existente contiene violaciones de integridad "
-                "referencial."
-            )
-
-    def _verify_required_schema(self) -> None:
-        connection = self._require_connection()
+    @staticmethod
+    def _verify_required_schema(connection: sqlite3.Connection) -> None:
         expected = _canonical_schema()
         actual = _schema_rows(connection)
         if actual == expected:
