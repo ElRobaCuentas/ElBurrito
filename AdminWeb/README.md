@@ -36,6 +36,10 @@ src/
 │       ├── pilotDirectory.ts        ← Cálculo puro del directorio diario
 │       ├── pilotDirectoryWriter.ts  ← Escritura serializada y multipath
 │       └── admin_check.ts           ← Verificación de rol admin en /administradores/{uid}
+├── features/crono/
+│   ├── screen/                      ← Estado, control e historial de CRONO
+│   ├── services/crono_service.ts    ← Cliente tipado de /api/crono/v1
+│   └── cronoPresentation.ts         ← Etiquetas y formatos de estados y cierres
 └── shared/
     ├── config/
     │   ├── env.ts                   ← Validación de variables VITE_FIREBASE_*
@@ -90,6 +94,7 @@ completo se mantiene en la [arquitectura compartida](../docs/architecture/overvi
 | **Buses** | `/buses` | Crear, listar, activar/desactivar y eliminar buses, y seleccionar el bus operativo. Al crear se inicializa su ubicación inactiva; no se permite eliminar el bus seleccionado. |
 | **Administradores** | `/admins` | Crear, editar y retirar el acceso administrativo. Crear genera cuenta Firebase Auth (`{dni}@admin.com`) y nodo en `/administradores/{uid}`. Retirar acceso borra solo el nodo RTDB; la cuenta Auth se elimina manualmente en Firebase Console |
 | **PULSO** | `/pulso` | Consultar el estado e historial de seguimiento sin iniciar comprobaciones. Es la pantalla inicial del panel. |
+| **CRONO** | `/crono` | Supervisar e iniciar o detener el colector local. Solo se habilita con el perfil `crono-local`; en la build publicada muestra que no está disponible. |
 
 ### Programación y bus operativo
 
@@ -137,6 +142,64 @@ la URL que imprima Vite si ese puerto está ocupado.
 ### Entorno local del directorio (T04)
 
 El nombre `t04-local` se conserva para la conexión aislada a Auth y RTDB locales (`npm run dev:t04`, puerto 5174), pero el reconstruidor y la suite de directorio diario de CENTRAL ya no existen. `npm run test:r02` en `AdminWeb/` cubre el calendario y la selección mensual. Los modos R02/R03 de [FirebaseLab](../FirebaseLab/README.md) corresponden a reglas anteriores; no certifican R11.
+
+## CRONO local (solo Windows)
+
+CENTRAL puede supervisar el colector de CRONO en la misma computadora. Esta
+integración no se publica: usa loopback, no crea un servicio remoto y no expone
+telemetría ni resultados en Hosting. La referencia técnica del subsistema está
+en el [README de CRONO](../Crono/README.md#integración-local-con-central-t08-ui).
+
+### Requisitos y arranque
+
+- Windows, Python 3.13 o posterior con Tkinter y `pythonw.exe`.
+- Node.js 20.19+ en la rama 20, o 22.12 y posterior.
+- Dependencias instaladas en `AdminWeb/`.
+- Configuración cliente de Firebase disponible para el perfil `crono-local`.
+
+El procedimiento soportado es el lanzador, no `npm run dev`:
+
+```powershell
+# Desde la raíz del monorepo, una sola vez:
+.\Crono\create_central_shortcut.ps1
+# Después, abrir el acceso directo «CENTRAL local» o ejecutar:
+& .\Crono\.venv\Scripts\pythonw.exe .\Crono\launch_central.pyw
+```
+
+El lanzador abre `http://127.0.0.1:5175` y mantiene la API en
+`http://127.0.0.1:8790`. `npm run dev:crono` solo inicia Vite con el perfil
+`crono-local`; sin el lanzador no hay API ni supervisor.
+
+### Operación
+
+En `/crono`, la pestaña `Operativo` o `Experimental` selecciona el modo del
+historial y del próximo inicio. La pantalla no inicia una recopilación al
+entrar. **Iniciar** abre una sesión nueva y **Detener ejecución** solicita el
+cierre del `runId` actual. La interfaz consulta cada 5 s con una ejecución activa
+y cada 15 s en espera.
+
+Cerrar el navegador no detiene CRONO. La ventana del lanzador conserva los
+servicios y **Salir** drena las solicitudes, detiene la ejecución propia y espera
+su cierre. Si el SSE tarda en detectar la detención, la salida puede tardar
+alrededor de un minuto; no hay un máximo garantizado.
+
+### Seguridad y límites de entorno
+
+`readCronoApiUrl()` solo devuelve `/api/crono/v1` con `DEV` y el modo
+`crono-local`; fuera de ese perfil la ruta muestra «CRONO no está disponible» y
+no realiza solicitudes de loopback. El proxy envía `Host` y `Origin` canónicos
+de `127.0.0.1`; la API los valida, junto con `Sec-Fetch-Site`, el ID token de
+Firebase y la pertenencia del UID a `/administradores/{uid}`.
+
+Con el lanzador, `CRONO_API_ORIGIN` solo admite `http://127.0.0.1:<puerto>` con
+puerto explícito, distinto de 80 y 5175. Vite exige el mismo origen canónico y
+rechaza el puerto omitido o el 80. No se acepta `localhost`, IPv6, ruta, query
+ni credenciales. La build publicada de CENTRAL no habilita esta integración.
+
+Los cierres históricos no se completan por inferencia: `Cierre confirmado`
+requiere evidencia positiva; las filas antiguas sin esa evidencia muestran
+`Sin evidencia`. La primera recopilación operativa persistente (T08.2) sigue
+pendiente y no se inicia desde una build publicada.
 
 ## Monitor PULSO (local y despliegue remoto)
 
