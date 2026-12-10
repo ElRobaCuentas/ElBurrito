@@ -111,9 +111,15 @@ async function respond(path: string, body: unknown, status = 200) {
   const index = await browser.evaluate(`window.crono.requests.findIndex(r => !r.resolved && r.url.includes(${JSON.stringify(path)}))`);
   await browser.evaluate(`window.crono.respond(${index}, ${JSON.stringify(body)}, ${status})`);
 }
-async function click(text: string, scope = 'document') {
-  const found = await browser.evaluate(`(() => { const b = [...${scope}.querySelectorAll('button')]
-    .find(b => b.textContent.trim() === ${JSON.stringify(text)} && !b.disabled); if (!b) return false; b.click(); return true; })()`);
+async function click(text: string, selector?: string) {
+  const payload = JSON.stringify({ text, selector: selector ?? null });
+  const found = await browser.evaluate(`(() => {
+    const { text, selector } = ${payload};
+    const root = selector === null ? document : document.querySelector(selector);
+    if (!root) return false;
+    const b = [...root.querySelectorAll('button')]
+      .find(button => button.textContent.trim() === text && !button.disabled);
+    if (!b) return false; b.click(); return true; })()`);
   assert.equal(found, true, `No se encontró el botón ${text}`);
 }
 async function count() { return browser.evaluate('window.crono.requests.length'); }
@@ -238,7 +244,7 @@ describe('CRONO: pantalla, refresco y acciones', () => {
   it('inicia y detiene con los cuerpos exactos y refresca estado e historial', async () => {
     await click('Iniciar operativo');
     await browser.waitFor('!!document.querySelector(".modal")');
-    await click('Iniciar', 'document.querySelector(".modal")');
+    await click('Iniciar', '.modal');
     await browser.waitFor(`window.crono.requests.some(r => !r.resolved && r.url.endsWith('/runs'))`);
     const startIndex = await browser.evaluate(`window.crono.requests.findIndex(r => !r.resolved && r.url.endsWith('/runs'))`);
     const start = await browser.evaluate(`(() => { const r = window.crono.requests[${startIndex}];
@@ -254,7 +260,7 @@ describe('CRONO: pantalla, refresco y acciones', () => {
 
     await click('Detener ejecución');
     await browser.waitFor('!!document.querySelector(".modal")');
-    await click('Detener', 'document.querySelector(".modal")');
+    await click('Detener', '.modal');
     await browser.waitFor(`window.crono.requests.some(r => !r.resolved && r.url.endsWith('/stop'))`);
     const stopIndex = await browser.evaluate(`window.crono.requests.findIndex(r => !r.resolved && r.url.endsWith('/stop'))`);
     const stop = await browser.evaluate(`(() => { const r = window.crono.requests[${stopIndex}];
@@ -300,7 +306,7 @@ describe('CRONO: pantalla, refresco y acciones', () => {
     await browser.waitFor(`window.crono.requests[${staleIndex}]?.url.endsWith('/status')`);
     await click('Iniciar operativo');
     await browser.waitFor('!!document.querySelector(".modal")');
-    await click('Iniciar', 'document.querySelector(".modal")');
+    await click('Iniciar', '.modal');
     await respond('/runs', active);
     await browser.waitFor(includes('Recolectando'));
 
