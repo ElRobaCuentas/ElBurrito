@@ -23,6 +23,7 @@ comprobar**, **cómo interpretarlo** y **qué hacer**.
 | El bus no aparece, está congelado o desactualizado | §7 Bus y tracking |
 | DETENER no confirma el cierre remoto | §7 Parada local |
 | El panel CENTRAL no carga, no autoriza o falla el foco | §3 Configuración / §5 Acceso / §9 UI |
+| CRONO local no abre, no autoriza o no permite iniciar | §9 CRONO local |
 | El proyecto no compila o no arranca | §3 Configuración |
 | El mapa no carga o la cámara se sale del campus | §8 Mapbox |
 | La app se queda en splash, va lenta o el tema no se conserva | §9 Renderizado y tema |
@@ -331,6 +332,20 @@ CASO 014).
 | Cómo interpretar | La corrección del comportamiento de foco está integrada; la comprobación visual en navegador sigue pendiente. No afirmar que el defecto continúa sin reproducirlo en la build actual. |
 | Acción | Documentar navegador y pasos; contrastar con `resolved-bugs/adminweb.md`. |
 
+### CRONO local no abre, no autoriza o no permite iniciar
+
+| Paso | Qué comprobar |
+|------|---------------|
+| Síntoma | La ventana de CENTRAL local no abre, `/crono` dice que CRONO no está disponible, la API rechaza la sesión o **Iniciar** no está habilitado. |
+| Qué comprobar | Que se haya usado `launch_central.pyw` o el acceso directo y no una build publicada; que no haya otra instancia del lanzador; que 5175 y 8790 estén libres; que el perfil sea `crono-local`; que `CRONO_API_ORIGIN` sea `http://127.0.0.1:<puerto>` canónico; que la cuenta tenga un ID token vigente y `/administradores/{uid}`; que el colector no esté ocupado por la CLI. |
+| Cómo interpretar | «CRONO no está disponible» en una build publicada es el comportamiento esperado, no un defecto. Un `401` sin Bearer en la API es parte de la comprobación de arranque, no un endpoint de salud. `external_busy: null` significa que la ocupación aún no se verificó. Un `503` puede ser un rechazo temporal por capacidad o almacenamiento; no lo convierta en un defecto confirmado sin reproducirlo. |
+| Acción | Abrir el lanzador y revisar su ventana; cerrar una instancia duplicada; corregir el origen canónico; confirmar la cuenta administrativa. Para pruebas, usar datos temporales y no iniciar T08.2. Un cierre histórico «Sin evidencia» es un estado conservador, no un fallo de la UI. Contrastar con el [README de CRONO](../../Crono/README.md#integración-local-con-central-t08-ui) y [ADR-035](../adr/adr-035.md). |
+
+La base del modo corresponde al diagnóstico del historial: si falta, el historial
+se informa como `missing`, pero eso no deshabilita **Iniciar** por sí solo. Para
+ese botón, revisar el estado del supervisor, `external_busy` y la versión de
+control.
+
 ## 10. Limitaciones y estado
 
 Lo siguiente **no son necesariamente errores actuales**. Los riesgos aceptados
@@ -344,6 +359,8 @@ no deben presentarse como resueltos.
 | I07: cierre local/remoto | Implementado e integrado; el residual del wrapper 4.1.0 está en CASO 020. |
 | Inicio técnico offline | Última placa verificada para el mismo UID y día, solo con desconexión confirmada; no detecta cambios administrativos offline. |
 | I11: identidad de diagnóstico | `setUserId(uid)`/`setUserId('')` solicitado por la app; la aplicación nativa/recepción de reportes no está acreditada por las pruebas registradas. |
+| CRONO local | Implementado y validado localmente en T08-UI; el panel publicado no controla CRONO. T08.2, la base operativa persistente y el modelo predictivo siguen pendientes. |
+| Cierre histórico de CRONO | Solo `confirmed` con evidencia positiva del supervisor; una fila con `ended_at` no equivale a cierre confirmado. `unconfirmed` y `unknown` se conservan. |
 | Un solo bus visible en El Burrito | Límite del MVP; multi-bus está en `../planning/roadmap.md`. |
 | Sin geofencing ni cierre automático de vueltas | Límite del MVP; ver `../planning/roadmap.md` y ADR-020. |
 | Sin cierre remoto garantizado | No hay `onDisconnect`; si el proceso muere, `isActive` puede quedar en `true`. El heartbeat no garantiza cierre. Ver ADR-026. |
@@ -362,6 +379,7 @@ no deben presentarse como resueltos.
 | `../architecture/overview.md` | Funcionamiento, flujo de datos y límites del sistema. |
 | `../architecture/firebase-schema.md` | Nodos, permisos, consultas e índices de RTDB. |
 | `../adr/README.md` | Decisiones y riesgos aceptados. |
+| `../../Crono/README.md` | Operación, API local y límites de CRONO. |
 | `resolved-bugs/` | Historial de incidencias y evidencia. |
 | `../planning/mvp.md` / `../planning/roadmap.md` | Estado del MVP y planificación posterior. |
 | `AGENTS.md` de cada app | Reglas operativas y setup específico. |

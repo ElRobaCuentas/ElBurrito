@@ -110,3 +110,37 @@ del responsable.
 **Lección:** la identidad del recorrido (`runId`/`pilotUid`) debe gobernar el
 estado visual del intento; ocultar el `target` no significa que la operación
 anterior haya terminado.
+
+## CASO 004 — El historial de CRONO desbordaba en móvil y el proxy usaba un origen no canónico
+
+**Fecha:** 07/12/2026.
+
+**Síntoma:** en la vista `/crono`, el historial podía desbordar su columna en
+anchos móviles. Además, una configuración de `CRONO_API_ORIGIN` con `localhost`
+o sin puerto explícito podía ser aceptada por Vite y rechazada después por la API
+al validar `Host`.
+
+**Causa:** la grilla de `.crono-screen` usaba una pista implícita cuyo mínimo era
+el contenido de la tabla, en lugar de permitir que la columna se redujera. El
+validador del proxy no aplicaba la misma regla canónica que la API local.
+
+**Solución:** en `AdminWeb/src/features/crono/` se fijó
+`.crono-screen { grid-template-columns: minmax(0, 1fr) }`. En
+`AdminWeb/vite.config.ts` se exige `http://127.0.0.1:<puerto>` con puerto
+explícito, sin ruta ni credenciales; se rechazan `localhost`, IPv6, el puerto
+omitido y el 80. El lanzador rechaza además 5175. El proxy envía el `Host` y el
+`Origin` canónicos que espera Python. El validador de PULSO conserva su
+comportamiento. También se añadió una prueba de polling tardío que verifica el
+descarte por `epoch`.
+
+**Verificación:** `npm run test:crono` 20/20, lint y build correctos; regresión
+focalizada de PULSO 1/1. Se comprobaron 360, 412, 768, 1024, 1200 y 1280 px en
+el AppShell real, sin desborde dentro de la región del historial. La evidencia
+integral de T08-UI.4B conservó el layout y el proxy corregidos.
+
+**Estado:** corregido y verificado localmente en la rama `feat/crono-central`;
+sin integración en `main` ni despliegue.
+
+**Lección:** una tabla dentro de una grilla necesita `minmax(0, 1fr)` o
+`min-width: 0`; el proxy y la API deben compartir un único origen canónico para
+que un error de configuración no se disfrace de fallo de red o de autorización.

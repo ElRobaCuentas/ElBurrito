@@ -69,6 +69,7 @@ funcionalidad planificada en implementada.
 | ADR-032 | Cuenta técnica de PILOTO, PIN local y directorio diario | Cuenta y PIN vigentes; vínculo por placa y directorio diario sustituidos. Ver [evolución R11](adr-032.md). |
 | ADR-033 | Historial permanente de recorridos de PULSO | Vigente; publicado y validado en producción el 05/12/2026. |
 | ADR-034 | Preferencias de cuenta y preferencias del dispositivo | Vigente; validación de actualización y coexistencia con `1.2.1` pendiente. |
+| ADR-035 | Integración local de CRONO en CENTRAL | Vigente en local; implementación y validación en `feat/crono-central`; control publicado no habilitado y T08.2 pendiente. |
 
 ## 4. Decisiones
 
@@ -211,6 +212,10 @@ funcionalidad planificada en implementada.
 ### ADR-034: Preferencias de cuenta y preferencias del dispositivo
 
 [Consultar decisión](adr-034.md).
+
+### ADR-035: Integración local de CRONO en CENTRAL
+
+[Consultar decisión](adr-035.md).
 
 ## Referencias
 

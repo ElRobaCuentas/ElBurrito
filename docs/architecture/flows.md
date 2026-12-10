@@ -229,6 +229,57 @@ la parada local ni la confirmación de `false`. Su ciclo está en
 - El mes se calcula en Lima. Elegir un conductor es opcional y visual: no publica identidad, no inicia ni detiene el GPS. Un directorio vacío informa «No hay conductores programados»; una lectura fallida no se presenta como mes vacío.
 - La habilitación se administra por UID en `/pilotos`; retirarla corta los accesos técnicos sujetos a R11. La cuenta individual y el vínculo por placa son históricos.
 
+### 5.8 Control local de CRONO
+
+```text
+CENTRAL /crono
+    → readCronoApiUrl(): solo DEV + MODE=crono-local
+    → Vite :5175, proxy ^/api/crono/v1(?:/|\?|$)
+    → API Python 127.0.0.1:8790
+          → validación de Host, Origin y Sec-Fetch-Site
+          → ID token de Firebase → /administradores/{uid}
+          → GET status/sessions | POST runs/stop
+    → Supervisor → Colector → origen SSE
+    → SQLite del modo (historial en solo lectura)
+```
+
+El proxy reescribe `Origin` de `http://localhost:5175` al canónico
+`http://127.0.0.1:5175`. La vía soportada exige que `CRONO_API_ORIGIN` sea
+`http://127.0.0.1:<puerto>` con puerto explícito, distinto de 80 y 5175; Vite
+rechaza el puerto omitido y el 80. Fuera del perfil `crono-local`,
+`readCronoApiUrl()` devuelve `null`, la ruta muestra que CRONO no está
+disponible y no se intenta loopback.
+
+**Iniciar** envía `POST /api/crono/v1/runs` con modo y versión de control; una
+aceptación responde `202` y el supervisor abre la ejecución. **Detener
+ejecución** envía `POST /api/crono/v1/runs/{runId}/stop`; responde `202` si la
+detención se solicitó o `200` si la ejecución ya había cerrado. El historial se
+consulta con `GET /api/crono/v1/sessions?mode=<modo>&limit=20`; CENTRAL pide 20
+filas y no escribe en la base.
+
+Los cierres no se reconstruyen por inferencia. Una sesión histórica con
+`ended_at` pero sin evidencia positiva del supervisor queda como `unknown`
+(«Sin evidencia»); `unconfirmed` señala un cierre de stream fallido, una
+ejecución coincidente no confirmada o una fila sin `ended_at`. `open` solo
+corresponde a una sesión que el supervisor actual todavía considera activa.
+
+El lanzador `launch_central.pyw` usa un mutex de Windows, mantiene la API y el
+supervisor en su proceso e inicia un único Vite. Cerrar el navegador no detiene
+la ejecución; **Salir** drena solicitudes, detiene la ejecución propia por
+`runId`, espera al supervisor y cierra Vite. Con un SSE silencioso, la salida
+puede tardar alrededor de un minuto y no tiene un máximo garantizado. La CLI y
+el lanzador comparten un bloqueo de escritor; `external_busy: null` significa
+que la ocupación todavía no se comprobó.
+
+La validación integral T08-UI.4B recorrió ocho pasos con lanzador Tk, navegador,
+proxy, API, supervisor, SSE y SQLite temporales: el contador de telemetría
+insertada pasó de 0 a 2; una tercera observación se persistió con el navegador
+cerrado y el contador llegó a 3 al abrirlo. El historial mostró una sesión con
+tres observaciones; los dos `POST` respondieron `202`, el cierre fue `confirmed`
+y no quedaron listeners al salir. Usó autoridades y datos ficticios y no inició
+T08.2. En una pasada previa se observó un `503` aislado de historial, recuperado
+sin intervención y no reproducido en la pasada final.
+
 ## 6. Componentes Principales
 
 Inventario central de archivos relevantes. Los árboles completos de directorios
@@ -272,11 +323,28 @@ pertenecen al README de cada aplicación; esta tabla es el mapa de arquitectura.
 | `src/features/pulso/screen/TripHistoryPanel.tsx` | Tarjeta «Historial de recorridos»: filtros, resumen diario y estados vacío/no disponible |
 | `src/features/pulso/services/remoteStop.ts` | Contrato de `/pilotoStop`, envío REST de la orden y validación del ACK |
 | `src/features/pulso/screen/RemoteStopControl.tsx` | Botón, diálogo y estados de la detención remota |
-| `src/shared/config/env.ts` | Validación de `VITE_FIREBASE_*` y del origen HTTPS opcional de PULSO (`VITE_PULSO_API_ORIGIN`) |
+| `src/features/crono/screen/CronoScreen.tsx` | Vista `/crono`: modos, estado, inicio, detención e historial |
+| `src/features/crono/services/crono_service.ts` | Cliente tipado de `/api/crono/v1` con el token de sesión |
+| `src/features/crono/cronoPresentation.ts` | Etiquetas de estado, modo y cierre; formatos del historial |
+| `src/shared/config/env.ts` | Validación de `VITE_FIREBASE_*`, del origen HTTPS opcional de PULSO y del gating local de CRONO |
+| `vite.config.ts` | Perfil `crono-local`, proxy `/api/crono/v1` y validación de `CRONO_API_ORIGIN` |
 | `src/shared/config/firebase.ts` | Instancia de Firebase (Firebase JS SDK) |
 | `src/shared/utils/dni.ts` | Normalización y validación de DNI |
 | `src/shared/utils/date.ts` | Fechas de calendario America/Lima |
 | `src/shared/utils/format.ts` | Formateo de fechas y nombres de admin |
+
+### CRONO (servicio local)
+
+| Archivo | Responsabilidad |
+|---------|----------------|
+| `crono/collector_lock.py` | Bloqueo exclusivo compartido por CLI y servicio para reservar ambos modos |
+| `local_service/launcher.py` | Supervisión del proceso Tk, puertos, mutex, arranque de Vite y cierre ordenado |
+| `launch_central.pyw`, `create_central_shortcut.ps1` | Entrada gráfica de Windows y creación del acceso directo |
+| `local_service/supervisor.py` | Estados, versión de control, inicio, detención y cierre de la ejecución |
+| `local_service/http_api.py` | Contrato loopback `/api/crono/v1`, límites y respuestas |
+| `local_service/auth.py` | Verificación del ID token y autorización contra `/administradores/{uid}` |
+| `collector/run.py`, `collector/sse.py` | Recopilación SSE y persistencia de observaciones |
+| `storage/history.py`, `storage/database.py` | Consulta de historial en solo lectura y acceso a SQLite |
 
 ### El Burrito
 
@@ -304,7 +372,7 @@ pertenecen al README de cada aplicación; esta tabla es el mapa de arquitectura.
 
 ## 7. Servicios Externos
 
-Firebase es el backend administrado del tracking y del panel. PULSO añade un Worker de lectura administrativa y D1 para memoria, incidentes e historial de recorridos; no interviene en la publicación ni en el listener del mapa.
+Firebase es el backend administrado del tracking y del panel. PULSO añade un Worker de lectura administrativa y D1 para memoria, incidentes e historial de recorridos; no interviene en la publicación ni en el listener del mapa. CRONO local no agrega un servicio remoto: usa Firebase Auth para autorizar la sesión administrativa y consume el origen SSE configurado del colector.
 
 ### Firebase
 

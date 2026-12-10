@@ -22,6 +22,13 @@ export function readPulsoApiUrl(origin = import.meta.env?.VITE_PULSO_API_ORIGIN,
   return `${url.origin}/api/pulso`;
 }
 
+// CRONO solo se habilita con el servidor local dedicado. En cualquier otro
+// modo no se expone la API ni se realizan solicitudes de loopback.
+export function readCronoApiUrl(dev = import.meta.env?.DEV,
+  mode = import.meta.env?.MODE): string | null {
+  return dev && mode === 'crono-local' ? '/api/crono/v1' : null;
+}
+
 // Valida las variables obligatorias de configuración de Firebase antes de
 // inicializar la app. Si falta alguna, falla al iniciar con un mensaje claro
 // en lugar de producir errores difíciles de diagnosticar más adelante.

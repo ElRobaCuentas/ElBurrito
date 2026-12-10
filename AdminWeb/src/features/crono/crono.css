@@ -1,0 +1,373 @@
+.crono-screen {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.crono-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.crono-toolbar-note {
+  margin: 0;
+  max-width: 70ch;
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.crono-toolbar-actions,
+.crono-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.crono-tabs {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+
+.crono-tabs button {
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: var(--sp-1) var(--sp-3);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+
+.crono-tabs button[aria-pressed="true"] {
+  background: var(--color-surface);
+  color: var(--color-brand-dark);
+  box-shadow: var(--shadow-sm);
+}
+
+.crono-tabs button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.crono-tabs button:focus-visible,
+.crono-actions .btn:focus-visible,
+.crono-detail-toggle:focus-visible {
+  outline: 2px solid var(--color-brand-deep);
+  outline-offset: 2px;
+}
+
+.crono-alerts {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.crono-alerts:empty {
+  display: none;
+}
+
+.crono-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-4);
+}
+
+.crono-layout-main {
+  min-width: 0;
+}
+
+.crono-control {
+  position: sticky;
+  top: calc(var(--header-h) + 20px);
+}
+
+.crono-control-note {
+  margin: 0 0 var(--sp-4);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.crono-control-details {
+  margin-top: var(--sp-4);
+}
+
+.crono-panel {
+  --crono-tone: var(--color-text-muted);
+  --crono-soft: var(--color-surface-2);
+  border-top: 3px solid var(--crono-tone);
+}
+
+.crono-panel--success {
+  --crono-tone: var(--color-success);
+  --crono-soft: var(--color-success-soft);
+}
+
+.crono-panel--warning {
+  --crono-tone: var(--color-warning);
+  --crono-soft: var(--color-warning-soft);
+}
+
+.crono-panel--info {
+  --crono-tone: var(--color-info);
+  --crono-soft: var(--color-info-soft);
+}
+
+.crono-status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+
+.crono-status-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: var(--sp-2);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  background: var(--color-surface-2);
+}
+
+.crono-status-icon--success {
+  color: var(--color-success);
+  background: var(--color-success-soft);
+}
+
+.crono-status-icon--warning {
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+}
+
+.crono-status-icon--info {
+  color: var(--color-info);
+  background: var(--color-info-soft);
+}
+
+.crono-status h3,
+.crono-run-heading h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  line-height: 1.15;
+}
+
+.crono-status p {
+  margin: var(--sp-1) 0 0;
+  color: var(--color-text-muted);
+  max-width: 60ch;
+}
+
+.crono-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3) var(--sp-4);
+  margin: var(--sp-4) 0 0;
+}
+
+.crono-details dt {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.crono-details dd {
+  margin: var(--sp-1) 0 0;
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.crono-run-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-top: var(--sp-5);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--color-line);
+}
+
+.crono-kicker {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.crono-mono {
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: var(--fs-sm);
+}
+
+.crono-footnote {
+  margin: var(--sp-4) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.crono-notice {
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-3);
+  border-left: 3px solid var(--color-info);
+  background: var(--color-info-soft);
+  color: var(--color-brand-dark);
+  font-size: var(--fs-sm);
+}
+
+.crono-notice--warning {
+  border-left-color: var(--color-warning);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.crono-notice--danger {
+  border-left-color: var(--color-danger);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.crono-notice--success {
+  border-left-color: var(--color-success);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.crono-technical {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.crono-technical summary {
+  cursor: pointer;
+  width: fit-content;
+  font-weight: var(--fw-semibold);
+}
+
+.crono-technical summary:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 4px;
+}
+
+.crono-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  color: var(--color-text-muted);
+}
+
+.crono-loading p {
+  margin: 0;
+}
+
+.crono-table-scroll {
+  max-height: 26rem;
+  overflow: auto;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+}
+
+.crono-table-scroll:focus-visible {
+  outline: 2px solid var(--color-brand-deep);
+  outline-offset: -2px;
+}
+
+.crono-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+.crono-table th,
+.crono-table td {
+  min-width: 7rem;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--color-line);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.crono-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font-weight: var(--fw-semibold);
+}
+
+.crono-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.crono-table th[scope="row"] {
+  font-weight: var(--fw-medium);
+}
+
+.crono-table th[scope="row"] time {
+  display: block;
+  font-weight: var(--fw-semibold);
+}
+
+.crono-detail-note {
+  display: block;
+  margin-top: var(--sp-1);
+  color: var(--color-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+.crono-history-empty {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.crono-screen .badge {
+  white-space: normal;
+}
+
+.crono-history .card-header {
+  align-items: flex-start;
+}
+
+.crono-unavailable {
+  max-width: 60rem;
+}
+
+@media (max-width: 900px) {
+  .crono-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crono-control {
+    position: static;
+  }
+}
+
+@media (max-width: 560px) {
+  .crono-details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crono-toolbar-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

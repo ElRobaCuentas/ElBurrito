@@ -14,6 +14,7 @@ de datos viven en `firebase-schema.md`; las decisiones y su razonamiento, en
 - [§3. Arquitectura de PILOTO](#3-arquitectura-de-piloto-conductor)
 - [§3.1. Arquitectura de CENTRAL](#31-arquitectura-de-central-administrador)
 - [§3.2. PULSO (monitor de seguimiento)](#32-pulso-monitor-de-seguimiento)
+- [§3.3. CRONO (control local desde CENTRAL)](#33-crono-control-local-desde-central)
 - [§4. Arquitectura de El Burrito](#4-arquitectura-de-el-burrito)
 - [§5. Comunicación y Flujo de Datos](#5-comunicación-y-flujo-de-datos)
 - [§6. Componentes Principales](#6-componentes-principales)
@@ -45,6 +46,7 @@ CENTRAL → RTDB: perfiles, buses, programación y directorio mensual, bus opera
 PILOTO ← RTDB: bus operativo y nombres visibles del mes
 PILOTO → RTDB /ubicacion_buses/{busId} → El Burrito (mapa)
                    └─→ PULSO (cron) → D1 → API administrativa → CENTRAL
+CENTRAL (crono-local) ↔ CRONO local: API loopback → supervisor → colector
 El Burrito ↔ RTDB /usuarios/{uid}; El Burrito → /comentarios
 ```
 
@@ -60,7 +62,7 @@ un servidor de aplicación propio que opaque estas operaciones.
 |-----------|-----|-------------------|-----------|--------------|
 | PILOTO | **Conductor** | Capturar GPS, mantener presencia y escribir tracking en RTDB | Una cuenta técnica en el teléfono compartido y PIN local | Sesión técnica habilitada por `/pilotos/{uid} = true` |
 | El Burrito | **Consumidor** (estudiante) | Leer tracking y renderizar el mapa; gestionar perfil y feedback | Email/contraseña o Google Sign-In | Sesión de estudiante y reglas por UID |
-| CENTRAL | **Administración** | Gestionar perfiles, buses, programación mensual, bus operativo y administradores | DNI + contraseña | Nodo `/administradores/{uid}` |
+| CENTRAL | **Administración** | Gestionar perfiles, buses, programación mensual, bus operativo y administradores; controlar CRONO solo en modo local | DNI + contraseña | Nodo `/administradores/{uid}` |
 | Firebase RTDB | **Bus y almacén** | Sincronizar tracking y configuración | — | Reglas de seguridad |
 | Firebase Auth | **Identidad** | Autenticar las tres aplicaciones | — | — |
 
@@ -83,6 +85,7 @@ nodo administrativo o de las reglas de cada ruta. La cuenta técnica identifica 
 | CENTRAL | Inicializa o elimina el nodo de un bus | `/ubicacion_buses/{placa}` |
 | PULSO | El Worker lee el snapshot completo por HTTP público cada minuto en producción; conserva modos locales de prueba | REST `/ubicacion_buses.json` |
 | PULSO | Verifica el rol de la sesión de CENTRAL al autorizar su API de lectura | REST `/administradores/{uid}.json` |
+| CENTRAL (`crono-local`) | Consulta estado e historial; inicia y detiene una ejecución local | API loopback de CRONO → supervisor |
 
 Los permisos y los nodos retirados se detallan en el [esquema R11](firebase-schema.md).
 
@@ -222,6 +225,45 @@ fallos atribuidos a esas pruebas. La evolución posterior pertenece a
 [ROADMAP §2.1](../planning/roadmap.md#21-evolución-de-pulso-posterior-al-mvp), sin dar por cerrado
 el MVP general del ecosistema.
 
+### 3.3 CRONO (control local desde CENTRAL)
+
+CRONO es el colector independiente que registra las posiciones publicadas por
+PILOTO para investigación y futuras predicciones. Su integración administrativa
+es **local**: CENTRAL puede supervisarlo cuando ambos se ejecutan en la misma
+computadora Windows con el perfil `crono-local`. No existe una API remota de
+CRONO, no se publica telemetría en Hosting y una build desplegada de CENTRAL no
+habilita estos controles.
+
+```text
+CENTRAL /crono → Vite :5175 → /api/crono/v1 → API Python 127.0.0.1:8790
+                                                    ↓
+                                             Supervisor → Colector → SSE
+                                                    ↓
+                                             SQLite del modo
+```
+
+El lanzador `Crono/launch_central.pyw` es propietario de la API y del supervisor,
+inicia un único Vite con el perfil `crono-local` y abre el panel. La CLI y el
+lanzador comparten un bloqueo de escritor; el historial se lee en modo de solo
+lectura. La API valida el ID token de Firebase y la pertenencia del UID a
+`/administradores/{uid}`. Exige un `Host` exacto y un `Origin` canónico en
+`POST`; en `GET` valida el `Origin` si está presente. También exige
+`Sec-Fetch-Site: same-origin` cuando ese encabezado llega.
+
+El inicio es explícito y exige modo y versión de control; la detención se dirige
+al `runId` vigente. La interfaz conserva el estado del supervisor y el historial
+de la base elegida. Los cierres históricos no se completan por inferencia:
+`confirmed` requiere evidencia positiva, mientras que `unconfirmed` y `unknown`
+reflejan ausencia o fallo de esa evidencia.
+
+T08.1 acreditó conectividad HTTPS/SSE acotada con almacenamiento temporal y 0
+filas; T08-UI validó el recorrido local con datos ficticios. T08.2, la primera
+recopilación operativa persistente, sigue pendiente, igual que el modelo
+predictivo y su integración en El Burrito. El detalle técnico está en el
+[README de CRONO](../../Crono/README.md#integración-local-con-central-t08-ui);
+la decisión, en [ADR-035](../adr/adr-035.md); el flujo, en
+[§5.8](flows.md#58-control-local-de-crono).
+
 ## 4. Arquitectura de El Burrito
 
 ### Entry point, hidratación y splash
@@ -335,6 +377,10 @@ La estructura de archivos relevante está centralizada en §6.
 
 [Consultar sección](flows.md#57-autenticación-y-publicación-de-piloto).
 
+### 5.8 Control local de CRONO
+
+[Consultar sección](flows.md#58-control-local-de-crono).
+
 ## 6. Componentes Principales
 
 [Consultar sección](flows.md#6-componentes-principales).
@@ -443,6 +489,8 @@ La estructura de archivos relevante está centralizada en §6.
 |-----------|----------|
 | `firebase-schema.md` | Estructura detallada de nodos, payloads, reglas e índices de RTDB. |
 | `../adr/README.md` | Decisiones de arquitectura (ADR) con razonamiento técnico. |
+| `../adr/adr-035.md` | Integración local de CRONO en CENTRAL y sus límites. |
+| `../../Crono/README.md` | Ciclo, contratos y operación del colector CRONO. |
 | `../planning/roadmap.md` | Planificación posterior al MVP y dependencias. |
 | `../planning/mvp.md` | Operación del piloto, aceptación de jornada y supuestos de relevo. |
 | `../diagnostics/troubleshooting.md` | Incidentes, diagnóstico y soluciones operativas. |

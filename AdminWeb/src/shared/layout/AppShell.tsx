@@ -14,7 +14,10 @@ type NavItem = { to: string; label: string; icon: IconName };
 const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: 'OPERACIONES',
-    items: [{ to: '/pulso', label: 'PULSO', icon: 'activity' }],
+    items: [
+      { to: '/pulso', label: 'PULSO', icon: 'activity' },
+      { to: '/crono', label: 'CRONO', icon: 'clock' },
+    ],
   },
   {
     label: 'ADMINISTRACIÓN',
@@ -29,6 +32,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
 
 const TITLES: Record<string, string> = {
   '/pulso': 'PULSO',
+  '/crono': 'CRONO',
   '/programacion-mensual': 'Programación mensual',
   '/choferes': 'Conductores',
   '/buses': 'Buses',

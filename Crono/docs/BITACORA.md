@@ -695,9 +695,10 @@ cuyo impacto sobre posibles bases preexistentes sigue siendo desconocido.
 - La prueba usó datos ficticios, un solo vehículo, Auth iniciado pero sin
   login, y publicación privilegiada local. No demuestra el flujo autenticado de
   PILOTO, la medición GPS real, ni permisos o TLS productivos.
-- **T08 queda pendiente:** validar bajo autorización la conexión y recopilación
-  operativas, permisos, certificado y redirecciones de producción. Una caída
-  puede perder publicaciones porque el origen no ofrece replay histórico.
+- **T08.2 queda pendiente:** validar bajo autorización la recopilación operativa,
+  permisos, certificado y redirecciones de producción. T08.1 cubrió después solo
+  conectividad acotada. Una caída puede perder publicaciones porque el origen no
+  ofrece replay histórico.
 
 ---
 
@@ -757,7 +758,7 @@ exige modo operativo, aceptación y cierre para sesiones elegibles.
 La revisión independiente confirmó la separación declarada de endpoints y la
 configuración del APK Lab USB existente. No certificó un APK operativo nuevo ni
 la detención remota de punta a punta durante esta prueba. Un nuevo APK operativo
-deberá verificarse antes de distribuirlo; esto no bloquea T08.
+deberá verificarse antes de distribuirlo; esto no bloquea T08.2.
 
 ### Protección del escenario T07-B-R01
 
@@ -778,8 +779,263 @@ con GPS inicialmente vacío. El comando de las pruebas es
   coordenadas privadas ni tratar estos datos como entrenamiento productivo.
 - RTDB conserva solo el último estado; una interrupción puede perder
   publicaciones y un snapshot no reconstruye el historial faltante.
-- T08 permanece pendiente y requiere su propia autorización; la aprobación de
-  T07-B no implica conectarse a producción ni iniciar esa fase.
+- T08.2 (recopilación operativa persistente) permanece pendiente y requiere su
+  propia autorización; la aprobación de T07-B no implica conectarse a producción
+  ni iniciar esa fase. T08.1 solo cubrió conectividad acotada.
+
+---
+
+## 2026-12-06 — T08.1: comprobación de conectividad productiva
+
+### Objetivo
+
+Comprobar bajo autorización la conectividad HTTPS/SSE con el origen productivo
+sin iniciar una jornada operativa ni escribir en una base persistente.
+
+### Actividades
+
+Se realizó un único `GET` anónimo al endpoint autorizado mediante un arnés
+temporal. El arnés usó un `DATA_DIR` temporal, detuvo el colector después de la
+línea de base y eliminó el SQLite al finalizar. No se editaron archivos del
+repositorio ni se usó `Crono/data`.
+
+### Evidencias
+
+- TLS 1.3 validado, respuesta `200 text/event-stream` y ausencia de redirección.
+- El snapshot raíz contenía un registro inactivo compatible con el contrato.
+- La ejecución duró **0,651 s**, persistió **0 filas** y cerró una sesión
+  `pendiente` con `session_closed` y `session_summary`.
+- No se observaron interrupciones; `integrity_check` fue correcto y no hubo
+  violaciones de claves foráneas.
+- La base temporal fue eliminada y no se publicaron datos crudos.
+
+### Limitaciones
+
+La comprobación se detuvo deliberadamente tras el snapshot; no evaluó deltas,
+continuidad bajo servicio, recuperación prolongada ni la ausencia universal de
+redirecciones regionales. No convierte T08.2 en una tarea ejecutada.
+
+### Pendientes
+
+T08.2, primera recopilación operativa persistente en `operativo.db`, requiere
+autorización propia.
+
+---
+
+## 2026-12-06 — T08-UI.1–3: control de CRONO desde CENTRAL
+
+### Objetivo
+
+Definir e implementar el control local del colector desde CENTRAL sin crear un
+servicio remoto ni exponer datos operativos.
+
+### Decisiones y arquitectura
+
+- La API HTTP y el supervisor viven en el proceso local; CENTRAL consume la API
+  mediante el proxy de Vite en el perfil `crono-local`.
+- El inicio exige modo explícito y una versión de control vigente; la detención
+  se dirige al `runId` actual.
+- La API valida el ID token de Firebase y la pertenencia del UID a
+  `/administradores/{uid}`.
+- La proyección histórica no deduce un cierre confirmado de `ended_at`: solo lo
+  emite con evidencia positiva del supervisor vivo. Las filas antiguas sin esa
+  evidencia quedan en `unknown` («Sin evidencia»).
+
+### Actividades
+
+1. **T08-UI.1:** arquitectura y contrato de la integración local.
+2. **T08-UI.2A:** supervisor del ciclo de vida, estados, versión de control y
+   bloqueo compartido con la CLI.
+3. **T08-UI.2B:** API loopback `/api/crono/v1` y lectura de historial SQLite en
+   modo de solo lectura.
+4. **T08-UI.3:** ruta `/crono`, cliente tipado, paneles de estado e historial,
+   acciones de inicio y detención, sondeo cada 5/15 s y perfil `crono-local`.
+
+### Evidencias
+
+- Supervisor: **173/173** pruebas después de T08-UI.2A-R02.
+- API: **199/199** pruebas después de T08-UI.2B-R01.
+- CENTRAL: **20/20** pruebas, lint y build correctos.
+- T08-UI.2B-R01 corrigió la confirmación histórica falsa descrita en las
+  decisiones. La API y la interfaz pasaron a distinguir `confirmed`,
+  `unconfirmed`, `unknown` y `open` sin completar evidencia faltante.
+- T08-UI.3 dejó un defecto de desborde móvil y un validador de proxy incompleto;
+  se corrigieron en T08-UI.3-R01.
+
+### Limitaciones
+
+Las pruebas usaron bases temporales, autoridades simuladas o emuladores y no
+acreditan una recopilación operativa. No se desplegó ningún servicio ni se
+modificó el esquema SQLite.
+
+### Pendientes
+
+Lanzador de Windows, validación integral y comprobación manual del responsable.
+
+---
+
+## 2026-12-07 — T08-UI.3-R01: correcciones de CENTRAL
+
+### Objetivo
+
+Corregir el desborde horizontal del historial y alinear el proxy con la
+validación canónica de la API local.
+
+### Correcciones
+
+- `.crono-screen` fija su columna con
+  `grid-template-columns: minmax(0, 1fr)` para contener la tabla.
+- `CRONO_API_ORIGIN` exige `http://127.0.0.1:<puerto>` con puerto explícito y
+  rechaza `localhost`, IPv6, ruta o puerto omitido. El proxy envía el `Host` y el
+  `Origin` canónicos que espera Python.
+- Se añadió una prueba de polling tardío que confirma el descarte por `epoch`.
+- El validador de PULSO conserva su comportamiento.
+
+### Evidencias
+
+- **20/20** pruebas `test:crono`, lint y build correctos.
+- Regresión focalizada de PULSO **1/1**; la suite PULSO se mantuvo en **45/45**
+  durante la implementación.
+- Seis anchos comprobados en el AppShell real: 360, 412, 768, 1024, 1200 y
+  1280 px, sin desborde del historial dentro de su región.
+- La corrección quedó en la rama `feat/crono-central`, sin commit ni integración
+  en `main` durante esta tarea.
+
+### Limitaciones
+
+La comprobación visual usó datos simulados y no una ejecución operativa real.
+
+---
+
+## 2026-12-07 — T08-UI.4A: lanzador local de Windows
+
+### Objetivo
+
+Permitir que el responsable abra CENTRAL y el servicio local de CRONO con un
+acceso directo, manteniendo el colector en ejecución aunque se cierre el
+navegador.
+
+### Implementación
+
+- `launch_central.pyw` usa Tkinter/pythonw y es propietario de la API y del
+  supervisor; inicia un único hijo Node/Vite con el perfil `crono-local`.
+- `LocalCentral` comprueba puertos y requisitos, usa un mutex de Windows y
+  valida el arranque con `401` sin Bearer en la API y en el proxy, además del
+  HTML de CENTRAL.
+- Al salir, cierra el servidor HTTP, drena solicitudes, detiene la ejecución
+  propia por `runId`, espera al supervisor y cierra Vite mediante EOF.
+- `create_central_shortcut.ps1` crea un `.lnk` que apunta a `pythonw.exe` y al
+  lanzador.
+
+### Evidencias
+
+- Lanzador Windows: **11/11** pruebas.
+- API/autorización: **26/26**; supervisor: **18/18**; CENTRAL: **20/20**.
+- Los tests usaron datos ficticios y no credenciales reales.
+
+### Limitaciones
+
+No se validó todavía el doble clic con una cuenta administrativa real ni el
+cierre de una ejecución operativa.
+
+---
+
+## 2026-12-07 — T08-UI.4B: validación integral
+
+### Objetivo
+
+Validar los ocho pasos del recorrido CENTRAL–CRONO con el lanzador Tk real,
+navegador real y datos ficticios, sin iniciar T08.2.
+
+### Resultados
+
+Pasaron **8/8** pasos en una pasada final de **23,8 s**. El arnés usó Vite
+`crono-local`, proxy, API Python, supervisor, transporte/decoder SSE sobre TCP
+loopback y SQLite temporal; la identidad administrativa y el servidor SSE fueron
+ficticios.
+
+- La primera ventana mostró el contador **Telemetría insertada** en 0 y lo
+  actualizó a 2 sin refresco manual.
+- Con el primer navegador cerrado se persistió una tercera observación. Al abrir
+  el segundo navegador, el mismo contador llegó a 3; el estado del supervisor
+  conservó el mismo `runId` y `sessionId`, sin interrupciones ni reanudaciones.
+- Se observaron dos `POST 202`, el cierre quedó confirmado y las tres
+  observaciones `FIXTURE_A`, `FIXTURE_B` y `FIXTURE_C` quedaron persistidas en
+  ese orden. Al cerrar, el historial mostró una sola sesión con
+  `telemetryInserted: 3`.
+- **Salir** terminó Vite con código 0; la API dejó de escuchar en 8790 y no
+  quedaron listeners en 5175/8790.
+
+### Evidencias
+
+- `%TEMP%\opencode\crono-ui4b-h4v1n0b5\integral-evidence.json`.
+- `browser-evidence.json` y capturas `01`–`05` en la misma carpeta.
+- Arneses temporales `crono_ui4b.py` y `crono_ui4b_browser.mjs`; no se modificó
+  el repositorio por esta validación.
+
+### Limitaciones
+
+No se usó una cuenta administrativa real, un origen operativo ni una base
+persistente. En una pasada exitosa anterior se observó un `503` aislado de
+historial, recuperado automáticamente y no reproducido en la pasada final; no se
+determinó su causa.
+
+---
+
+## 2026-12-10 — T08-UI.4: validación manual y cierre documental
+
+### Objetivo
+
+Comprobar el acceso directo y la interfaz con una cuenta administrativa real, y
+cerrar la documentación de T08-UI.1–4B.
+
+### Validación manual
+
+El responsable ejecutó `.\Crono\create_central_shortcut.ps1`; el acceso directo
+creado inició CENTRAL local y abrió `http://127.0.0.1:5175`. La validación se
+realizó en la ruta `/crono`.
+
+Con una cuenta administrativa real comprobó:
+
+- acceso autorizado a `/crono`;
+- comunicación con la API local;
+- colector en estado **En espera**;
+- ausencia de una base operativa nueva;
+- historial experimental existente separado del modo operativo.
+
+No pulsó **Iniciar** ni ejecutó T08.2. No se registran credenciales, DNI,
+coordenadas privadas ni identificadores administrativos.
+
+El historial experimental del 06/12/2026 mostró:
+
+| Campo | Valor observado |
+|-------|-----------------|
+| Inicio | 08:24:04, `America/Lima` |
+| Fin | 09:21:54, `America/Lima` |
+| Duración | 57 min 49 s |
+| Observaciones | 180 |
+| Interrupciones | 1 |
+| Reanudaciones | 0 |
+| Validación | Pendiente |
+| Cierre | Sin evidencia |
+| Motivo | Interrumpida |
+
+El cierre del registro coincide con lo documentado en T07-B: la interrupción SSE
+ocurrió después de recibida la detención y no se recuperó antes del cierre. La
+ausencia de evidencia positiva del supervisor actual no niega esos eventos; el
+historial no inventa un cierre confirmado.
+
+### Evidencias y límites
+
+- Observación directa del responsable y capturas revisadas; duración de la
+  validación manual no registrada.
+- La comprobación acredita la operación local con una cuenta real, no una
+  recopilación operativa ni el control de un servicio publicado.
+
+### Pendientes
+
+T08.2, modelo predictivo, integración de predicciones en El Burrito e
+infraestructura definitiva.
 
 ---
 

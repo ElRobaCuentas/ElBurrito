@@ -15,15 +15,19 @@ llegada más realistas, considerando las condiciones variables del tránsito.
 
 CRONO vive en el directorio `Crono/` del monorepo, pero es un subsistema con
 ciclo, dependencias y despliegue propios. T07-B incorpora un escenario local en
-FirebaseLab y una variante experimental de PILOTO para validar el recopilador;
-esto no constituye una integración operativa con los demás productos.
+FirebaseLab y una variante experimental de PILOTO para validar el recopilador.
+La integración administrativa local con CENTRAL está implementada y validada en
+T08-UI; no publica resultados ni conecta el panel publicado con el colector.
 
 - **Acordado:** la recopilación experimental no modifica la configuración ni
   las reglas de Firebase de producción.
-- **Propuesto:** una futura integración administrativa con CENTRAL para exponer
-  resultados o supervisar el sistema.
-- **Pendiente:** definir el contrato de integración, los permisos y el modo de
-  consumo de resultados.
+- **Implementado:** CENTRAL puede supervisar e iniciar o detener el colector
+  cuando se ejecuta en la misma computadora con el perfil `crono-local` y el
+  lanzador de Windows. El procedimiento está en el
+  [README de CENTRAL](../AdminWeb/README.md#crono-local-solo-windows).
+- **Pendiente:** la primera recopilación operativa persistente (T08.2), la
+  aprobación administrativa de sesiones, el modelo predictivo y la integración
+  de predicciones en El Burrito.
 
 ## Independencia respecto a PULSO
 
@@ -41,10 +45,12 @@ comparten responsabilidades, almacenamiento ni ciclo de vida.
 
 | Directorio | Responsabilidad | Estado |
 |------------|-----------------|--------|
-| `crono/` | Configuración validada, fuentes y contrato de sesiones | Implementado |
+| `crono/` | Configuración validada, fuentes, contrato de sesiones y bloqueo de escritores | Implementado |
 | `collector/` | Recopilación REST Streaming (SSE) y reconstrucción de telemetría | Implementado; validado experimentalmente con datos sintéticos y GPS físico |
 | `storage/` | Persistencia local SQLite de sesiones, telemetría y eventos | Implementado |
-| `tests/` | Pruebas de configuración, sesiones, almacenamiento y recopilación | Implementado |
+| `local_service/` | Supervisor, API HTTP loopback, autorización administrativa y ciclo de vida local | Implementado; validado de extremo a extremo |
+| `launch_central.pyw`, `create_central_shortcut.ps1` | Lanzador gráfico de CENTRAL local y acceso directo de Windows | Implementado |
+| `tests/` | Pruebas de configuración, sesiones, almacenamiento, recopilación, API y lanzador | Implementado |
 | `docs/` | Documentación e investigación | README y bitácora |
 | `data/` | Datos locales de trabajo, excluidos de Git | Estructura creada |
 
@@ -332,7 +338,7 @@ Desde `C:\Burrito\Crono`, únicamente en la etapa autorizada para cada entorno:
 ```powershell
 # T07: FirebaseLab, después de autorizar el escenario de lectura.
 .\.venv\Scripts\python.exe -m collector collect --mode experimental
-# T08: producción, únicamente tras la autorización correspondiente.
+# T08.2: producción, únicamente tras la autorización correspondiente.
 .\.venv\Scripts\python.exe -m collector collect --mode operativo
 ```
 
@@ -342,8 +348,9 @@ Desde `C:\Burrito\Crono`, únicamente en la etapa autorizada para cada entorno:
 | `operativo` | `https://burritounmsm-default-rtdb.firebaseio.com/ubicacion_buses.json` | `data/operativo.db` |
 
 La CLI exige el modo y no admite URL, ruta RTDB ni base arbitrarias. La URL
-de identidad experimental no se usa como destino de red. Se usa una instancia
-por modo como regla operativa del MVP; no hay bloqueo entre procesos.
+de identidad experimental no se usa como destino de red. La CLI y el servicio
+local comparten `.collector.lock` en el directorio de datos; el bloqueo reserva
+ambos modos y rechaza un segundo escritor, incluso si apunta a otra base.
 
 ### Decisiones del MVP
 
@@ -403,9 +410,124 @@ reintentos y resumen. Si falla el cierre, informa el error de almacenamiento.
   CRONO almacenó 179 observaciones activas y una detención. La sesión cerró
   pendiente y no es elegible para entrenamiento. La medición, el cierre y la
   interrupción posterior constan en la [bitácora T07-B](docs/BITACORA.md#2026-12-06--t07-b-validación-experimental-con-gps-físico).
-- **T08:** validar, bajo autorización, permisos, certificado, posibles `307`
-  y captura real en `operativo.db`. Un destino regional requiere autorización
-  explícita antes de que el cliente pueda seguirlo.
+- **T08.1:** el 06/12/2026 se comprobó, bajo autorización y con almacenamiento
+  temporal, un único `GET` anónimo al endpoint productivo. TLS 1.3 fue válido,
+  la respuesta fue `200 text/event-stream` sin redirección y el snapshot raíz
+  contenía un registro inactivo compatible. El colector se detuvo tras la línea
+  de base, persistió 0 filas y cerró una sesión `pendiente` sin interrupciones.
+  La base temporal fue eliminada. No se observaron deltas ni se acreditó
+  continuidad bajo servicio. El detalle está en la
+  [bitácora T08.1](docs/BITACORA.md#2026-12-06--t081-comprobación-de-conectividad-productiva).
+- **T08.2:** la primera recopilación operativa persistente en `operativo.db`
+  sigue pendiente y requiere autorización propia. Un destino regional requiere
+  autorización explícita antes de que el cliente pueda seguirlo.
+- **T08-UI:** supervisor 173/173 tras R02, API 199/199 tras R01, CENTRAL 20/20
+  con lint y build correctos, lanzador Windows 11/11 y validación integral 8/8.
+  La interfaz se comprobó en 360, 412, 768, 1024, 1200 y 1280 px. Los conteos
+  pertenecen a hitos distintos y no se suman como una única suite. El detalle
+  está en las entradas T08-UI de la [bitácora](docs/BITACORA.md).
+
+## Integración local con CENTRAL (T08-UI)
+
+CENTRAL incorpora la ruta `/crono` para supervisar el colector sin abrir una
+terminal. La integración es local a Windows: no existe una API remota de CRONO
+ni un servicio publicado que reciba telemetría.
+
+```text
+Navegador → CENTRAL /crono → Vite crono-local :5175
+                                │ /api/crono/v1
+                                ▼
+                     API Python 127.0.0.1:8790
+                                │
+                         Supervisor → Colector → origen SSE
+                                │
+                         SQLite del modo elegido
+```
+
+El lanzador `launch_central.pyw` es la vía soportada. Mantiene la API y el
+supervisor en su propio proceso, inicia un único hijo Node/Vite con el perfil
+`crono-local` y abre `http://127.0.0.1:5175`. La API usa por defecto
+`127.0.0.1:8790`. La vía soportada exige que `CRONO_API_ORIGIN` sea
+`http://127.0.0.1:<puerto>` con puerto explícito, distinto de 80 y 5175; Vite
+rechaza además el puerto omitido y el valor por defecto 80.
+
+El lanzador exige Python 3.13 o posterior con `pythonw.exe` y Tkinter, una
+versión de Node compatible con Vite y las dependencias instaladas en
+`AdminWeb/`. Un mutex de Windows impide abrir dos instancias. El lanzador no se
+instala como servicio ni queda ejecutándose en segundo plano: cerrar su ventana
+cierra los servicios.
+
+### Operación
+
+1. Ejecutar una vez `.\Crono\create_central_shortcut.ps1` o abrir
+   `.\Crono\launch_central.pyw` con `pythonw.exe`.
+2. En `/crono`, elegir `Operativo` o `Experimental`. La pantalla muestra
+   `Operativo` al entrar, pero no inicia ninguna recopilación por sí sola.
+3. **Iniciar** abre una sesión nueva y exige el modo explícito. Si ya hay una
+   ejecución o el directorio de datos está bloqueado por la CLI, la API lo
+   rechaza.
+4. **Detener ejecución** se dirige al `runId` actual y solicita un cierre
+   ordenado. No fuerza el proceso.
+5. **Salir** en la ventana del lanzador drena las solicitudes HTTP, detiene la
+   ejecución propia si sigue activa, espera al supervisor y cierra Vite. Cerrar
+   solo el navegador no detiene CRONO.
+
+La CLI y el lanzador comparten `.collector.lock` en el directorio de datos. El
+bloqueo reserva ambos modos y evita dos escritores; que `external_busy` sea
+`null` significa que la ocupación aún no se pudo verificar, no que esté libre.
+
+### Contrato HTTP local
+
+| Método y ruta | Función |
+|---------------|---------|
+| `GET /api/crono/v1/status` | Estado del supervisor, del stream y de la ejecución actual |
+| `GET /api/crono/v1/sessions?mode=<modo>&limit=<1-50>` | Historial de solo lectura del modo; CENTRAL pide 20 |
+| `POST /api/crono/v1/runs` | Inicia con `mode` y `expectedControlVersion` |
+| `POST /api/crono/v1/runs/{runId}/stop` | Solicita la detención de esa ejecución |
+
+La API escucha solo en loopback y valida el `Host` exacto, el `Origin` de
+CENTRAL, `Sec-Fetch-Site`, el tamaño y el tipo del cuerpo. Cada solicitud exige
+un ID token de Firebase vigente. La autorización valida el token con Firebase
+Auth y comprueba que el UID exista en `/administradores/{uid}`; una denegación
+de permisos no se confunde con una caída de autorización.
+
+### Estados y cierres
+
+El supervisor expone `idle`, `starting`, `running`, `stopping` y `failed`; el
+stream, `disconnected`, `connecting`, `synchronizing`, `connected`,
+`reconnecting`, `closing` y `failed`. La interfaz consulta cada 5 s con una
+ejecución activa y cada 15 s en espera.
+
+El historial no completa datos faltantes. `Cierre confirmado` exige evidencia
+positiva del supervisor vivo. `Cierre no confirmado` indica un cierre de stream
+fallido, una ejecución coincidente no confirmada o una sesión sin `ended_at`.
+`Sin evidencia` corresponde a una fila histórica cuyo registro no permite
+confirmar ni negar el cierre. `Abierta` solo se muestra para una sesión que el
+supervisor actual todavía considera activa. Una sesión histórica cerrada no se
+convierte en `confirmada` por tener `ended_at`.
+
+### Seguridad, alcance y límites
+
+- El perfil `crono-local` solo se habilita con el servidor de desarrollo. Una
+  build publicada de CENTRAL muestra «CRONO no está disponible» y no realiza
+  solicitudes de loopback.
+- La API no registra URL, cabeceras, tokens, errores de terceros ni rutas SQLite.
+  Una saturación de solicitudes responde `503` sin encolar trabajo nuevo.
+- El historial se abre en modo de solo lectura y con la identidad canónica de la
+  base del modo. Una base inexistente se informa como `missing`.
+- El cierre puede tardar alrededor de un minuto si el SSE tarda en detectar la
+  detención; no hay un máximo garantizado.
+- En una pasada integral de T08-UI.4B se observó un `503` aislado al consultar el
+  historial. Se recuperó automáticamente, no se reprodujo en la pasada final y
+  no se determinó su causa.
+- T08.2, la primera recopilación operativa persistente, sigue pendiente. Esta
+  integración no entrena un modelo ni publica estimaciones.
+
+La decisión y sus alternativas están en
+[ADR-035](../docs/adr/adr-035.md). Los archivos de la integración son
+`local_service/supervisor.py`, `local_service/http_api.py`,
+`local_service/auth.py`, `local_service/launcher.py`, `launch_central.pyw` y
+`create_central_shortcut.ps1`.
 
 ## Estado actual del desarrollo
 
@@ -414,13 +536,19 @@ reintentos y resumen. Si falla el cierre, informa el error de almacenamiento.
   fuentes y almacenamiento, contrato de sesiones, almacenamiento SQLite con
   esquema canónico, deduplicación, integridad, transacciones no anidadas, cierre
   observable, validación numérica, pruebas unitarias y regresión de terminación
-  abrupta, y recopilador REST Streaming verificado experimentalmente.
+  abrupta, recopilador REST Streaming verificado experimentalmente, supervisor,
+  API local, autorización administrativa, interfaz `/crono` y lanzador Windows.
 - **Validado experimentalmente:** intercambio local con FirebaseLab usando
   publicaciones ficticias y GPS físico; no se usó telemetría operativa.
-- **Pendiente de validación:** recopilación operativa en producción.
-- **No implementado:** aprobación administrativa de sesiones y modelo predictivo.
+- **Validado localmente:** conectividad productiva acotada de T08.1 y recorrido
+  CENTRAL–CRONO de T08-UI.4B con datos ficticios, navegador real y SQLite
+  temporal. No acredita una recopilación operativa.
+- **Pendiente de validación:** T08.2, primera recopilación operativa persistente.
+- **No implementado:** aprobación administrativa de sesiones, modelo predictivo
+  e integración de predicciones en El Burrito.
 - **No instalado:** ninguna dependencia externa. El proyecto usa solo la
-  biblioteca estándar de Python.
+  biblioteca estándar de Python; el lanzador reutiliza Node y Vite de
+  `AdminWeb/`.
 
 ## Restricciones y decisiones aprobadas
 
@@ -473,6 +601,10 @@ Las pruebas no requieren Firebase, emuladores ni conexión de red.
 La bitácora cronológica de investigación está en
 [`docs/BITACORA.md`](docs/BITACORA.md). Es la fuente para elaborar posteriormente
 un paper o informe técnico-científico.
+
+El procedimiento de la integración local está en el
+[README de CENTRAL](../AdminWeb/README.md#crono-local-solo-windows); la decisión
+arquitectónica, en [ADR-035](../docs/adr/adr-035.md).
 
 ## Clasificación de la información
 
