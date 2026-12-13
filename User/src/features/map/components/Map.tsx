@@ -4,8 +4,9 @@ import Mapbox from '@rnmapbox/maps';
 import { COLORS } from '../../../shared/theme/colors';
 import { PARADEROS, RUTA_GEOJSON, PARADEROS_GEOJSON} from '../constants/map_route';
 import { StopCard } from './StopCard'; 
+import { FacultyCard } from './FacultyCard';
 import { FacultyLayers, FACULTY_MAP_IMAGES } from './FacultyLayers';
-import { isSelectableFacultyId, SelectableFacultyId } from '../../../shared/config/avatars';
+import { getFaculty, isSelectableFacultyId, SelectableFacultyId } from '../../../shared/config/avatars';
 import { useUserStore } from '../../../store/userStore';
 import { useMapStore } from '../../../store/mapStore'; 
 import { useBurritoStore, BusMovementStatus } from '../../../store/burritoLocationStore'; 
@@ -84,6 +85,8 @@ interface MapProps {
   isDarkMode: boolean;
 }
 
+type MapSelection = { kind: 'stop'; id: string } | { kind: 'faculty'; id: SelectableFacultyId };
+
 const BUS_SKIN_IMAGES = Object.fromEntries(
   BUS_SKINS.map(skin => [getBusSkinIconName(skin.id), skin.mapImage]),
 );
@@ -103,8 +106,11 @@ showRoadLabels: true, }), [isDarkMode]);
   const faculty = useUserStore(state => state.faculty);
   const highlightedFacultyId = isSelectableFacultyId(faculty) ? faculty : null;
   const cameraRef = useRef<Mapbox.Camera>(null);
-  const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
-  const [selectedFacultyId, setSelectedFacultyId] = useState<SelectableFacultyId | null>(null);
+  const [selection, setSelection] = useState<MapSelection | null>(null);
+  const selectedStopId = selection?.kind === 'stop' ? selection.id : null;
+  const selectedFacultyId = selection?.kind === 'faculty' && selection.id !== highlightedFacultyId
+    ? selection.id
+    : null;
   const { command, setCommand } = useMapStore();
   
   const busMovementStates = useBurritoStore((state) => state.busMovementStates);
@@ -149,18 +155,19 @@ showRoadLabels: true, }), [isDarkMode]);
   }, []);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    if (selectedStopId) {
-      timer = setTimeout(() => setSelectedStopId(null), 5000); 
-    }
-    return () => { if (timer) clearTimeout(timer); };
-  }, [selectedStopId]);
+    if (!selection) return;
+    const timer = setTimeout(() => {
+      setSelection(current => current === selection ? null : current);
+    }, selection.kind === 'stop' ? 5000 : 4000);
+    return () => clearTimeout(timer);
+  }, [selection]);
 
   useEffect(() => {
-    if (!selectedFacultyId) return;
-    const timer = setTimeout(() => setSelectedFacultyId(null), 4000);
-    return () => clearTimeout(timer);
-  }, [selectedFacultyId]);
+    if (!highlightedFacultyId) return;
+    setSelection(current => current?.kind === 'faculty' && current.id === highlightedFacultyId
+      ? null
+      : current);
+  }, [highlightedFacultyId]);
 
   useEffect(() => {
     if (!isMapReady) return;
@@ -261,19 +268,24 @@ showRoadLabels: true, }), [isDarkMode]);
   }, [command]);
 
   const selectedStop = useMemo(() => PARADEROS.find(p => p.id === selectedStopId), [selectedStopId]);
+  const selectedFaculty = getFaculty(selectedFacultyId);
+  const closeCard = () => setSelection(current => current === selection ? null : current);
 
   const openStop = (stopId: string) => {
-    setSelectedFacultyId(null);
-    setSelectedStopId(prev => (prev === stopId ? null : stopId));
+    setSelection(current => current?.kind === 'stop' && current.id === stopId
+      ? null
+      : { kind: 'stop', id: stopId });
   };
 
   const toggleFaculty = useCallback((facultyId: SelectableFacultyId) => {
-    setSelectedFacultyId(prev => (prev === facultyId ? null : facultyId));
-  }, []);
+    if (facultyId === highlightedFacultyId) return;
+    setSelection(current => current?.kind === 'faculty' && current.id === facultyId
+      ? null
+      : { kind: 'faculty', id: facultyId });
+  }, [highlightedFacultyId]);
 
   const clearSelection = () => {
-    setSelectedStopId(null);
-    setSelectedFacultyId(null);
+    setSelection(null);
   };
   
   // Tema actual para pintar tanto los círculos como el texto
@@ -436,15 +448,19 @@ showRoadLabels: true, }), [isDarkMode]);
         )}
       </Mapbox.MapView>
 
-      {selectedStop && (
+      {selection && (selectedStop || selectedFaculty) && (
         <Reanimated.View 
-          key={selectedStop.id} 
+          key={`${selection.kind}:${selection.id}`}
           entering={FadeInDown.springify().stiffness(400).damping(25).mass(0.5)} 
           exiting={FadeOutDown.duration(150).easing(Easing.in(Easing.ease))} 
           style={styles.cardWrapper} 
           pointerEvents="box-none"
         >
-          <StopCard title={selectedStop.name || 'Paradero'} onClose={() => setSelectedStopId(null)} />
+          {selectedStop ? (
+            <StopCard title={selectedStop.name || 'Paradero'} onClose={closeCard} />
+          ) : selectedFaculty && (
+            <FacultyCard title={selectedFaculty.label} isDarkMode={isDarkMode} onClose={closeCard} />
+          )}
         </Reanimated.View>
       )}
     </View>

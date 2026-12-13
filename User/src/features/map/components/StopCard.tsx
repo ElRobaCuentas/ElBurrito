@@ -37,16 +37,26 @@ const Skeleton = ({ isDarkMode }: { isDarkMode: boolean }) => {
 
   return (
     <View style={styles.skeletonContent}>
-      <View style={[styles.skeletonBar, { width: '48%', height: 10, backgroundColor: theme.bgBase, marginBottom: 6 }]} />
-      <View style={[styles.skeletonBar, { width: '90%', height: 16, backgroundColor: theme.bgBase }]} />
-      <Animated.View style={[StyleSheet.absoluteFill, animatedStyle]}>
-        <LinearGradient
-          colors={theme.shimmer}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={StyleSheet.absoluteFill}
-        />
-      </Animated.View>
+      <View style={[styles.skeletonBar, { width: '48%', height: 10, backgroundColor: theme.bgBase, marginBottom: 6 }]}>
+        <Animated.View style={[StyleSheet.absoluteFill, animatedStyle]}>
+          <LinearGradient
+            colors={theme.shimmer}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
+      </View>
+      <View style={[styles.skeletonBar, { width: '90%', height: 16, backgroundColor: theme.bgBase }]}>
+        <Animated.View style={[StyleSheet.absoluteFill, animatedStyle]}>
+          <LinearGradient
+            colors={theme.shimmer}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
+      </View>
     </View>
   );
 };
@@ -168,5 +178,6 @@ const styles = StyleSheet.create({
   },
   skeletonBar: {
     borderRadius: 4,
+    overflow: 'hidden',
   }
 });

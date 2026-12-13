@@ -4,6 +4,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import Mapbox from '@rnmapbox/maps';
 import { Map as CampusMap } from '../src/features/map/components/Map';
 import { StopCard } from '../src/features/map/components/StopCard';
+import { FacultyCard } from '../src/features/map/components/FacultyCard';
 import { useBurritoStore } from '../src/store/burritoLocationStore';
 import { useUserStore } from '../src/store/userStore';
 
@@ -44,6 +45,9 @@ jest.mock('react-native-reanimated', () => {
 
 jest.mock('../src/features/map/components/StopCard', () => ({
   StopCard: () => null,
+}));
+jest.mock('../src/features/map/components/FacultyCard', () => ({
+  FacultyCard: () => null,
 }));
 jest.mock('react-native-haptic-feedback', () => ({ trigger: jest.fn() }));
 jest.mock('@react-native-firebase/analytics', () => () => ({ logEvent: jest.fn() }));
@@ -90,9 +94,8 @@ const findLayer = (renderer: TestRenderer.ReactTestRenderer, id: string) =>
 
 const labelIds = (
   renderer: TestRenderer.ReactTestRenderer,
-  sourceId: 'facultyPreferredLabelSource' | 'facultyInspectLabelSource',
 ) =>
-  findSource(renderer, sourceId)!.props.shape.features.map(
+  findSource(renderer, 'facultyPreferredLabelSource')!.props.shape.features.map(
     (feature: { id: string }) => feature.id,
   );
 
@@ -103,14 +106,15 @@ const expectLabels = (
   expect(
     findLayer(renderer, 'facultyPreferredLabelLayer')!.props.style.textField,
   ).toBe('Mi facultad');
-  expect(labelIds(renderer, 'facultyPreferredLabelSource')).toEqual(
+  expect(labelIds(renderer)).toEqual(
     options.preferred ? [options.preferred] : [],
   );
-  expect(
-    findLayer(renderer, 'facultyInspectLabelLayer')!.props.style.textField,
-  ).toBe(options.inspectedName ?? '');
-  expect(labelIds(renderer, 'facultyInspectLabelSource')).toEqual(
-    options.inspected ? [options.inspected] : [],
+  expect(findLayer(renderer, 'facultyInspectLabelLayer')).toBeUndefined();
+  expect(findLayer(renderer, 'facultiesInspectedLayer')?.props.filter).toEqual([
+    'all', ['==', ['get', 'id'], options.inspected ?? ''], ['!=', ['get', 'id'], options.preferred ?? ''],
+  ]);
+  expect(renderer.root.findAllByType(FacultyCard).map(card => card.props.title)).toEqual(
+    options.inspectedName ? [options.inspectedName] : [],
   );
 };
 
@@ -154,7 +158,9 @@ describe('facultades en el mapa', () => {
       const features = findSource(renderer, 'facultiesSource')?.props.shape.features;
       expect(features).toHaveLength(17);
       expect(findSource(renderer, 'facultyPreferredLabelSource')?.props.onPress).toBeUndefined();
-      expect(findSource(renderer, 'facultyInspectLabelSource')?.props.onPress).toBeUndefined();
+      expect(findSource(renderer, 'facultyInspectLabelSource')).toBeUndefined();
+      expect(findSource(renderer, 'facultiesSource')?.props.hitbox).toEqual({ width: 20, height: 20 });
+      expect(findLayer(renderer, 'facultiesLayer')?.props.style.iconAllowOverlap).toBe(false);
       expect(features.find((f: any) => f.id === 'ciencias-contables').geometry).toEqual({
         type: 'Point',
         coordinates: [-77.080869, -12.05782],
@@ -219,7 +225,7 @@ describe('facultades en el mapa', () => {
     }
   });
 
-  it('reemplaza «Mi facultad» por el nombre al consultar la preferida y cambia de consulta sin tocar el perfil', async () => {
+  it('conserva la preferida sin consulta, sin ampliar el icono y sin alterar una consulta activa', async () => {
     useUserStore.setState({ faculty: 'ciencias-contables' });
     const renderer = await renderMap();
     try {
@@ -227,13 +233,11 @@ describe('facultades en el mapa', () => {
       const preferredSize = preferredStyle().iconSize;
 
       await pressFaculty(renderer, 'ciencias-contables');
-      expectLabels(renderer, {
-        inspected: 'ciencias-contables',
-        inspectedName: 'Facultad de Ciencias Contables',
-      });
-      expect(preferredStyle().iconSize).not.toEqual(preferredSize);
+      expectLabels(renderer, { preferred: 'ciencias-contables' });
+      expect(preferredStyle().iconSize).toEqual(preferredSize);
 
       await pressFaculty(renderer, 'educacion');
+      await pressFaculty(renderer, 'ciencias-contables');
       expectLabels(renderer, {
         preferred: 'ciencias-contables',
         inspected: 'educacion',
@@ -252,25 +256,85 @@ describe('facultades en el mapa', () => {
     }
   });
 
-  it('mantiene la tarjeta de paradero al consultar una facultad y limpia la consulta al pulsar otro paradero', async () => {
+  it('intercambia las tarjetas sin que coexistan, incluso con varios toques en lote', async () => {
+    useUserStore.setState({ faculty: 'psicologia' });
     const renderer = await renderMap();
     try {
       await pressStop(renderer, '3', 'Gimnasio');
       expect(renderer.root.findAllByType(StopCard)).toHaveLength(1);
-      expectLabels(renderer, {});
+      await pressFaculty(renderer, 'psicologia');
+      expect(renderer.root.findByType(StopCard).props.title).toBe('Gimnasio');
+      expectLabels(renderer, { preferred: 'psicologia' });
 
       await pressFaculty(renderer, 'educacion');
       expectLabels(renderer, {
+        preferred: 'psicologia',
         inspected: 'educacion',
         inspectedName: 'Facultad de Educación',
       });
-      expect(renderer.root.findByType(StopCard).props.title).toBe('Gimnasio');
+      expect(renderer.root.findAllByType(StopCard)).toHaveLength(0);
 
       await pressStop(renderer, '1', 'Odontología');
       expect(renderer.root.findAllByType(StopCard)).toHaveLength(1);
-      expectLabels(renderer, {});
+      expectLabels(renderer, { preferred: 'psicologia' });
+
+      await act(async () => {
+        const facultyPress = findSource(renderer, 'facultiesSource')!.props.onPress;
+        const stopPress = findSource(renderer, 'stopsSource')!.props.onPress;
+        facultyPress({ features: [{ properties: { id: 'educacion' } }] });
+        stopPress({ features: [{ properties: { id: '3', name: 'Gimnasio' } }] });
+        facultyPress({ features: [{ properties: { id: 'odontologia' } }] });
+      });
+      expect(renderer.root.findAllByType(StopCard)).toHaveLength(0);
+      expect(renderer.root.findByType(FacultyCard).props.title).toBe('Facultad de Odontología');
+      await act(async () => { renderer.root.findByType(FacultyCard).props.onClose(); });
+      expectLabels(renderer, { preferred: 'psicologia' });
     } finally {
       await act(async () => { renderer.unmount(); });
+    }
+  });
+
+  it('remonta el contenedor al cambiar de selección y lo conserva al cambiar de tema', async () => {
+    jest.useFakeTimers();
+    useUserStore.setState({ faculty: 'psicologia' });
+    const renderer = await renderMap();
+    try {
+      await pressStop(renderer, '3', 'Gimnasio');
+      const firstStop = renderer.root.findByType(StopCard);
+      const firstWrapper = firstStop.parent;
+      const staleClose = firstStop.props.onClose;
+
+      await act(async () => { jest.advanceTimersByTime(4900); });
+      await pressStop(renderer, '1', 'Odontología');
+      const secondStop = renderer.root.findByType(StopCard);
+      const secondWrapper = secondStop.parent;
+      expect(secondWrapper).not.toBe(firstWrapper);
+      expect(secondStop).not.toBe(firstStop);
+      await act(async () => { staleClose(); jest.advanceTimersByTime(100); });
+      expect(renderer.root.findByType(StopCard).props.title).toBe('Odontología');
+
+      await pressFaculty(renderer, 'educacion');
+      const firstFacultyWrapper = renderer.root.findByType(FacultyCard).parent;
+      expect(firstFacultyWrapper).not.toBe(secondWrapper);
+      await pressFaculty(renderer, 'odontologia');
+      const secondFacultyWrapper = renderer.root.findByType(FacultyCard).parent;
+      expect(secondFacultyWrapper).not.toBe(firstFacultyWrapper);
+      await pressFaculty(renderer, 'psicologia');
+      expect(renderer.root.findByType(FacultyCard).parent).toBe(secondFacultyWrapper);
+
+      await act(async () => { jest.advanceTimersByTime(3900); });
+      await act(async () => { renderer.update(<CampusMap locations={locations} isDarkMode />); });
+      expect(renderer.root.findByType(FacultyCard).parent).toBe(secondFacultyWrapper);
+      await act(async () => { jest.advanceTimersByTime(100); });
+      expect(renderer.root.findAllByType(FacultyCard)).toHaveLength(0);
+
+      await pressFaculty(renderer, 'educacion');
+      const facultyWrapper = renderer.root.findByType(FacultyCard).parent;
+      await pressStop(renderer, '3', 'Gimnasio');
+      expect(renderer.root.findByType(StopCard).parent).not.toBe(facultyWrapper);
+    } finally {
+      await act(async () => { renderer.unmount(); });
+      jest.useRealTimers();
     }
   });
 
@@ -292,8 +356,6 @@ describe('facultades en el mapa', () => {
 
       expectLabels(renderer, { preferred: 'psicologia' });
       expect(findSource(renderer, 'facultiesSource')?.props.shape).toBe(shape);
-      expect(labelIds(renderer, 'facultyInspectLabelSource')).toEqual([]);
-      expect(labelIds(renderer, 'facultyPreferredLabelSource')).toEqual(['psicologia']);
     } finally {
       await act(async () => { renderer.unmount(); });
     }
@@ -312,6 +374,13 @@ describe('facultades en el mapa', () => {
       });
 
       await act(async () => { jest.advanceTimersByTime(3900); });
+      const card = renderer.root.findByType(FacultyCard);
+      await pressFaculty(renderer, 'psicologia');
+      await act(async () => { renderer.update(<CampusMap locations={locations} isDarkMode />); });
+      expect(renderer.root.findByType(FacultyCard)).toBe(card);
+      expect(card.props.isDarkMode).toBe(true);
+      expect(findLayer(renderer, 'facultiesLayer')?.props.style.iconImage).toBe('facultyMarkerDark');
+      expect(findLayer(renderer, 'facultiesInspectedLayer')?.props.style.iconImage).toBe('facultyMarkerDark');
       expectLabels(renderer, {
         preferred: 'psicologia',
         inspected: 'educacion',
@@ -351,6 +420,12 @@ describe('facultades en el mapa', () => {
       await pressFaculty(renderer, 'educacion');
       await act(async () => { jest.advanceTimersByTime(4000); });
       expectLabels(renderer, {});
+
+      await pressStop(renderer, '3', 'Gimnasio');
+      await act(async () => { jest.advanceTimersByTime(4999); });
+      expect(renderer.root.findByType(StopCard).props.title).toBe('Gimnasio');
+      await act(async () => { jest.advanceTimersByTime(1); });
+      expect(renderer.root.findAllByType(StopCard)).toHaveLength(0);
     } finally {
       await act(async () => { renderer.unmount(); });
       jest.useRealTimers();

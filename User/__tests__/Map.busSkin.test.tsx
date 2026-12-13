@@ -39,6 +39,7 @@ jest.mock('../src/store/userStore', () => ({
   useUserStore: require('zustand').create(() => ({ faculty: null })),
 }));
 jest.mock('../src/features/map/components/StopCard', () => ({ StopCard: () => null }));
+jest.mock('../src/features/map/components/FacultyCard', () => ({ FacultyCard: () => null }));
 jest.mock('react-native-reanimated', () => ({}));
 jest.mock('react-native-haptic-feedback', () => ({}));
 jest.mock('@react-native-firebase/analytics', () => jest.fn());
@@ -129,8 +130,9 @@ it('cambia solo el icono y conserva el mapa y el seguimiento activos', async () 
     expect(images).toEqual({
       busIcon: require('../src/assets/bus.png'),
       busIconRed: require('../src/assets/buses/bus-red.png'),
-      facultyMarker: require('../src/assets/faculties/faculty-marker.png'),
-      facultyMarkerSelected: require('../src/assets/faculties/faculty-marker-selected.png'),
+      facultyMarker: require('../src/assets/faculties/faculty-tile-light.png'),
+      facultyMarkerDark: require('../src/assets/faculties/faculty-tile-dark.png'),
+      facultyMarkerSelected: require('../src/assets/faculties/faculty-tile-preferred.png'),
     });
     expect(loop).toHaveBeenCalledTimes(1);
     timing.mockClear();
