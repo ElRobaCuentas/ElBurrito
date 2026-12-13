@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { COLORS } from '../../../shared/theme/colors';
 import { TYPOGRAPHY } from '../../../shared/theme/typography';
 // 🔥 IMPORTAMOS REANIMATED Y LINEAR GRADIENT PARA EL SKELETON
 import Animated, { FadeIn, FadeOut, useSharedValue, useAnimatedStyle, withRepeat, withTiming, interpolate } from 'react-native-reanimated';
@@ -30,7 +29,7 @@ const Skeleton = ({ isDarkMode }: { isDarkMode: boolean }) => {
   });
 
   const theme = {
-    bgBase: isDarkMode ? '#2A2A2A' : '#E0E0E0', 
+    bgBase: isDarkMode ? '#294353' : '#EEF2F6', 
     shimmer: isDarkMode 
       ? ['transparent', 'rgba(255,255,255,0.08)', 'transparent'] 
       : ['transparent', 'rgba(255,255,255,0.8)', 'transparent']
@@ -38,8 +37,8 @@ const Skeleton = ({ isDarkMode }: { isDarkMode: boolean }) => {
 
   return (
     <View style={styles.skeletonContent}>
-      <View style={[styles.skeletonBar, { width: 80, height: 10, backgroundColor: theme.bgBase, marginBottom: 8 }]} />
-      <View style={[styles.skeletonBar, { width: 120, height: 16, backgroundColor: theme.bgBase }]} />
+      <View style={[styles.skeletonBar, { width: '48%', height: 10, backgroundColor: theme.bgBase, marginBottom: 6 }]} />
+      <View style={[styles.skeletonBar, { width: '90%', height: 16, backgroundColor: theme.bgBase }]} />
       <Animated.View style={[StyleSheet.absoluteFill, animatedStyle]}>
         <LinearGradient
           colors={theme.shimmer}
@@ -54,7 +53,8 @@ const Skeleton = ({ isDarkMode }: { isDarkMode: boolean }) => {
 
 export const StopCard = ({ title, onClose }: Props) => {
   const [isLoading, setIsLoading] = useState(true);
-  const { isDarkMode } = useThemeStore() as any;
+  const isDarkMode = useThemeStore(state => state.isDarkMode);
+  const { width } = useWindowDimensions();
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -63,16 +63,23 @@ export const StopCard = ({ title, onClose }: Props) => {
     return () => clearTimeout(timer);
   }, [title]); 
 
-  const cardBg = isDarkMode ? '#1E1E1E' : '#FFFFFF';
-  const textColor = isDarkMode ? '#FFFFFF' : '#2C3E50';
-  const iconColor = isDarkMode ? '#666' : '#999';
+  const cardBg = isDarkMode ? '#182C3A' : '#FFFFFF';
+  const textColor = isDarkMode ? '#FFFFFF' : '#182C3A';
+  const labelColor = isDarkMode ? '#9EB3C4' : '#64748B';
+  const markerBg = isDarkMode ? '#FFB74D' : '#E65100';
+  const markerColor = isDarkMode ? '#1A1A1A' : '#FFFFFF';
+  const closeBg = isDarkMode ? '#294353' : '#EEF2F6';
+  const iconColor = isDarkMode ? '#FFFFFF' : '#64748B';
 
   return (
     <TouchableOpacity 
       activeOpacity={0.85} 
       onPress={onClose} 
-      style={[styles.cardContainer, { backgroundColor: cardBg }]}
+      style={[styles.cardContainer, { backgroundColor: cardBg, width: Math.min(240, Math.max(0, width - 32)) }]}
     >
+      <View style={[styles.marker, { backgroundColor: markerBg }]}>
+        <Text style={[styles.markerText, { color: markerColor }]}>P</Text>
+      </View>
       {isLoading ? (
         <Animated.View 
           key="skeleton"
@@ -88,14 +95,14 @@ export const StopCard = ({ title, onClose }: Props) => {
           style={styles.contentWrapper}
         >
           <View style={styles.content}>
-            <Text style={styles.label}>Paradero</Text>
+            <Text style={[styles.label, { color: labelColor }]}>Paradero</Text>
             <Text style={[styles.title, { color: textColor }]} numberOfLines={2}>{title}</Text>
           </View>
         </Animated.View>
       )}
       
-      <View style={styles.closeBtn}>
-        <Icon name="close-circle" size={24} color={iconColor} />
+      <View style={[styles.closeBtn, { backgroundColor: closeBg }]}>
+        <Icon name="close" size={18} color={iconColor} />
       </View>
     </TouchableOpacity>
   );
@@ -108,20 +115,34 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    width: 200, 
-    elevation: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 174, 239, 0.35)',
+    elevation: 6,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.16,
     shadowRadius: 6,
   },
   contentWrapper: {
     flex: 1,
+    minWidth: 0,
+    minHeight: 48,
   },
   content: { flex: 1, justifyContent: 'center' },
+  marker: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  markerText: {
+    fontSize: 15,
+    fontFamily: TYPOGRAPHY.primary.bold,
+  },
   label: {
     fontSize: 10,
-    color: COLORS.primary,
     fontFamily: TYPOGRAPHY.primary.bold,
     textTransform: 'uppercase',
     letterSpacing: 1,
@@ -134,7 +155,11 @@ const styles = StyleSheet.create({
   },
   closeBtn: { 
     marginLeft: 10,
-    opacity: 0.8 
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   skeletonContent: {
     flex: 1,
