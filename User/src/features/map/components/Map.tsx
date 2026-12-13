@@ -381,6 +381,7 @@ showRoadLabels: true, }), [isDarkMode]);
         <Mapbox.ShapeSource 
           id="stopsSource" 
           shape={PARADEROS_GEOJSON}
+          hitbox={{ width: 32, height: 32 }}
           onPress={(event) => {
             const feature = event.features[0];
             if (feature && feature.properties) {

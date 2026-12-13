@@ -160,6 +160,7 @@ describe('facultades en el mapa', () => {
       expect(findSource(renderer, 'facultyPreferredLabelSource')?.props.onPress).toBeUndefined();
       expect(findSource(renderer, 'facultyInspectLabelSource')).toBeUndefined();
       expect(findSource(renderer, 'facultiesSource')?.props.hitbox).toEqual({ width: 20, height: 20 });
+      expect(findSource(renderer, 'stopsSource')?.props.hitbox).toEqual({ width: 32, height: 32 });
       expect(findLayer(renderer, 'facultiesLayer')?.props.style.iconAllowOverlap).toBe(false);
       expect(features.find((f: any) => f.id === 'ciencias-contables').geometry).toEqual({
         type: 'Point',
