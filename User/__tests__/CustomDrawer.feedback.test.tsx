@@ -1,6 +1,7 @@
 import React from 'react';
-import { Alert, Text, TextInput, TouchableOpacity } from 'react-native';
+import { Alert, Switch, Text, TextInput, TouchableOpacity } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
+import analytics from '@react-native-firebase/analytics';
 
 import { CustomDrawer } from '../src/features/map/components/CustomDrawer';
 import { useUserStore } from '../src/store/userStore';
@@ -22,7 +23,10 @@ jest.mock('@react-native-firebase/database', () => ({
   __esModule: true,
   default: { ServerValue: { TIMESTAMP: 0 } },
 }));
-jest.mock('@react-native-firebase/analytics', () => jest.fn());
+jest.mock('@react-native-firebase/analytics', () => {
+  const logEvent = jest.fn();
+  return () => ({ logEvent });
+});
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
@@ -295,5 +299,25 @@ describe('CustomDrawer feedback I04', () => {
     )).toBe(true);
     expect(findButtonByText(renderer, 'Enviar')).toBeTruthy();
     expect(findButtonByText(renderer, 'Cerrar Sesión')).toBeTruthy();
+  });
+
+  it.each([
+    [false, 'modo_oscuro_activado'],
+    [true, 'modo_claro_activado'],
+  ])('el switch conserva la acción de tema y analytics desde isDarkMode=%s', async (isDarkMode, event) => {
+    const toggleTheme = jest.fn();
+    const logEvent = jest.mocked(analytics().logEvent);
+    logEvent.mockClear();
+    mockUseThemeStore.mockReturnValue({ isDarkMode, toggleTheme });
+    const renderer = await renderDrawer();
+    try {
+      const themeSwitch = renderer.root.findByType(Switch);
+      expect(themeSwitch.props.value).toBe(isDarkMode);
+      await act(async () => { themeSwitch.props.onValueChange(!isDarkMode); });
+      expect(toggleTheme).toHaveBeenCalledTimes(1);
+      expect(logEvent).toHaveBeenCalledWith(event);
+    } finally {
+      await act(async () => renderer.unmount());
+    }
   });
 });
