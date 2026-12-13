@@ -29,7 +29,7 @@ const Skeleton = ({ isDarkMode }: { isDarkMode: boolean }) => {
   });
 
   const theme = {
-    bgBase: isDarkMode ? '#294353' : '#EEF2F6', 
+    bgBase: isDarkMode ? '#294353' : '#EEF2F6',
     shimmer: isDarkMode 
       ? ['transparent', 'rgba(255,255,255,0.08)', 'transparent'] 
       : ['transparent', 'rgba(255,255,255,0.8)', 'transparent']
@@ -163,7 +163,7 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.primary.semiBold,
     letterSpacing: -0.3,
   },
-  closeBtn: { 
+  closeBtn: {
     marginLeft: 10,
     width: 28,
     height: 28,

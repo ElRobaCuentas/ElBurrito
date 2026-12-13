@@ -71,9 +71,9 @@ it('alterna la iluminación sin remontar el mapa ni recentrar la cámara', async
       showPlaceLabels: false,
       showLandmarkIcons: false,
       showLandmarkIconLabels: false,
-      showIndoorLabels: false,
       showRoadLabels: true,
     } });
+    expect(styleImport.props.config).not.toHaveProperty('showIndoorLabels');
 
     await act(async () => { map.props.onDidFinishLoadingMap(); });
     expect(mockSetCamera).toHaveBeenCalledWith({ ...view, animationDuration: 0 });
