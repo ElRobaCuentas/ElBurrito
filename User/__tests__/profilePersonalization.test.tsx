@@ -279,6 +279,13 @@ describe('pantalla de personalización', () => {
     });
   });
 
+  it('muestra la indicación de facultad y mantiene el nombre en solo lectura', async () => {
+    const renderer = await render(<ProfilePersonalizationScreen />);
+    expect(hasText(renderer, 'Selecciona tu facultad para personalizar tu experiencia. Esta elección es opcional.')).toBe(true);
+    expect(hasText(renderer, 'Ana')).toBe(true);
+    expect(renderer.root.findAllByType(TextInput).filter(input => input.props.accessibilityLabel === 'Nombre')).toHaveLength(0);
+  });
+
   it('mantiene el apodo al filtrar, evita repetirlo al cambiar de retrato de categoría y reinicia al cambiar de facultad', async () => {
     setStore({ avatar: 'hombre-01', faculty: 'odontologia' });
     const renderer = await render(<ProfilePersonalizationScreen />);
@@ -581,6 +588,9 @@ describe('edición desde el Drawer', () => {
     await act(async () => { renderer.update(<CustomDrawer />); });
   };
 
+  const nameInput = (renderer: TestRenderer.ReactTestRenderer) =>
+    renderer.root.findAllByType(TextInput).find(input => input.props.accessibilityLabel === 'Nombre');
+
   it('refresca los campos intactos y no escribe al guardar sin cambios', async () => {
     setStore({ avatar: 'hombre-01', faculty: 'psicologia', taglineId: 'mente-maestra' });
     const renderer = await render(<CustomDrawer />);
@@ -811,5 +821,82 @@ describe('edición desde el Drawer', () => {
     setStore({ faculty: 'medicina-san-fernando' });
     const renderer = await render(<CustomDrawer />);
     expect(hasText(renderer, 'MEDICINA SAN FERNANDO')).toBe(true);
+  });
+
+  it('precarga y envía el nombre editado normalizado desde el Drawer', async () => {
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    expect(hasText(renderer, 'Selecciona tu facultad para personalizar tu experiencia. Esta elección es opcional.')).toBe(true);
+    const input = nameInput(renderer)!;
+    expect(input.props.value).toBe('Ana');
+
+    await act(async () => { input.props.onChangeText('  Ana María  '); });
+    await pressText(renderer, 'Guardar');
+
+    expect(storeState.savePreferences).toHaveBeenCalledWith({ nombre: 'Ana María' });
+    expect(hasText(renderer, 'Personaliza tu perfil')).toBe(false);
+  });
+
+  it('rechaza un nombre demasiado corto sin cerrar la hoja ni guardar', async () => {
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    const input = nameInput(renderer)!;
+
+    await act(async () => { input.props.onChangeText('Al'); });
+    await pressText(renderer, 'Guardar');
+
+    expect(storeState.savePreferences).not.toHaveBeenCalled();
+    expect(hasText(renderer, 'El nombre debe tener al menos 3 caracteres.')).toBe(true);
+    expect(hasText(renderer, 'Personaliza tu perfil')).toBe(true);
+
+    await act(async () => { nameInput(renderer)!.props.onChangeText('Ana'); });
+    expect(hasText(renderer, 'El nombre debe tener al menos 3 caracteres.')).toBe(false);
+  });
+
+  it('no escribe si el nombre solo cambia en espacios extremos', async () => {
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    const input = nameInput(renderer)!;
+
+    await act(async () => { input.props.onChangeText('  Ana  '); });
+    await pressText(renderer, 'Guardar');
+
+    expect(storeState.savePreferences).not.toHaveBeenCalled();
+    expect(hasText(renderer, 'Personaliza tu perfil')).toBe(false);
+  });
+
+  it('conserva el nombre editado si el guardado falla y permite reintentar', async () => {
+    storeState.savePreferences.mockRejectedValueOnce(new Error('offline'));
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    const input = nameInput(renderer)!;
+
+    await act(async () => { input.props.onChangeText('Ana Nueva'); });
+    await pressText(renderer, 'Guardar');
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'No se guardaron los cambios',
+      'Comprueba tu conexión e inténtalo de nuevo.',
+    );
+    expect(hasText(renderer, 'Personaliza tu perfil')).toBe(true);
+    expect(nameInput(renderer)!.props.value).toBe('Ana Nueva');
+
+    await pressText(renderer, 'Guardar');
+
+    expect(storeState.savePreferences).toHaveBeenNthCalledWith(2, { nombre: 'Ana Nueva' });
+    expect(hasText(renderer, 'Personaliza tu perfil')).toBe(false);
+  });
+
+  it('cancelar descarta el nombre editado', async () => {
+    const renderer = await render(<CustomDrawer />);
+    await openEditor(renderer);
+    const input = nameInput(renderer)!;
+
+    await act(async () => { input.props.onChangeText('Otro Nombre'); });
+    await pressText(renderer, 'Cancelar');
+
+    expect(storeState.savePreferences).not.toHaveBeenCalled();
+    await openEditor(renderer);
+    expect(nameInput(renderer)!.props.value).toBe('Ana');
   });
 });

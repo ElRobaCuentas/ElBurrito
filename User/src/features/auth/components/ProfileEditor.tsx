@@ -222,6 +222,10 @@ export const ProfileEditor = ({
         )}
       </View>
 
+      <Text style={[styles.facultyHint, palette.subText]}>
+        Selecciona tu facultad para personalizar tu experiencia. Esta elección es opcional.
+      </Text>
+
       <FacultyPickerSheet
         visible={facultyVisible}
         selected={faculty}
@@ -332,7 +336,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  facultyRow: { borderRadius: 12, marginBottom: 14, padding: 6 },
+  facultyRow: { borderRadius: 12, marginBottom: 8, padding: 6 },
+  facultyHint: {
+    fontSize: 11,
+    lineHeight: 15,
+    fontFamily: TYPOGRAPHY.primary.regular,
+    marginBottom: 14,
+  },
   facultyMain: {
     flexDirection: 'row',
     alignItems: 'center',

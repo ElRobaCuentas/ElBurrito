@@ -261,6 +261,98 @@ it('preserva preferencias ante rechazo y evita encolar guardados sin conexión',
   expect(state()).toMatchObject({ isSavingPreferences: false, avatar: 'mujer-02' });
 });
 
+it('guarda el nombre normalizado y espera la confirmación antes de actualizar la copia', async () => {
+  authChange(null);
+  authChange(a);
+  connectionChange(true);
+  state().login(identity(a, 'Cuenta A'));
+  const write = deferred<void>();
+  mockUpdate.mockReturnValueOnce(write.promise);
+
+  const saving = state().savePreferences({ nombre: '  Cuenta Nueva  ' });
+  await flush();
+  expect(mockUpdate).toHaveBeenCalledWith({ nombre: 'Cuenta Nueva' });
+  expect(state()).toMatchObject({ username: 'Cuenta A', isSavingPreferences: true });
+  expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!).name).toBe('Cuenta A');
+
+  write.resolve();
+  await saving;
+  await flush();
+  expect(state()).toMatchObject({ username: 'Cuenta Nueva', isSavingPreferences: false, profileStatus: 'confirmed' });
+  expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!).name).toBe('Cuenta Nueva');
+});
+
+it('guarda nombre y preferencias en una única actualización', async () => {
+  authChange(null);
+  authChange(a);
+  connectionChange(true);
+  state().login({ ...identity(a, 'Cuenta A'), preferences: { avatarPreferido: 'mujer-02' } });
+
+  await state().savePreferences({ nombre: 'Ana María', avatarPreferido: 'hombre-01', facultadPreferida: 'odontologia' });
+  await flush();
+  expect(mockUpdate).toHaveBeenCalledTimes(1);
+  expect(mockUpdate).toHaveBeenCalledWith({
+    nombre: 'Ana María',
+    avatarPreferido: 'hombre-01',
+    facultadPreferida: 'odontologia',
+    apodoPreferido: null,
+  });
+  expect(state()).toMatchObject({ username: 'Ana María', avatar: 'hombre-01', faculty: 'odontologia' });
+});
+
+it('rechaza un nombre inválido sin escribir ni cambiar la copia', async () => {
+  authChange(null);
+  authChange(a);
+  connectionChange(true);
+  state().login(identity(a, 'Cuenta A'));
+
+  await expect(state().savePreferences({ nombre: '   ' })).rejects.toThrow('al menos 3');
+  await expect(state().savePreferences({ nombre: 'Al' })).rejects.toThrow('al menos 3');
+  expect(mockUpdate).not.toHaveBeenCalled();
+  expect(state().username).toBe('Cuenta A');
+  expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!).name).toBe('Cuenta A');
+});
+
+it('no escribe cuando el nombre solo difiere en espacios extremos', async () => {
+  authChange(null);
+  authChange(a);
+  connectionChange(true);
+  state().login(identity(a, 'Cuenta A'));
+
+  await state().savePreferences({ nombre: '  Cuenta A ' });
+  await flush();
+  expect(mockUpdate).not.toHaveBeenCalled();
+  expect(state().username).toBe('Cuenta A');
+});
+
+it('no reescribe nombres históricos cortos al editar preferencias', async () => {
+  mockRead.mockResolvedValue(remote({ nombre: 'Al', facultadPreferida: 'odontologia' }));
+  authChange(a);
+  connectionChange(true);
+  await flush();
+  expect(state().username).toBe('Al');
+
+  await state().savePreferences({ avatarPreferido: 'mujer-02' });
+  await flush();
+  expect(mockUpdate).toHaveBeenCalledWith({ avatarPreferido: 'mujer-02', apodoPreferido: null });
+  expect(state().username).toBe('Al');
+});
+
+it('no reencola el nombre tras un rechazo ni sin conexión', async () => {
+  authChange(null);
+  authChange(a);
+  connectionChange(true);
+  state().login(identity(a, 'Cuenta A'));
+  mockUpdate.mockRejectedValueOnce(new Error('rechazado'));
+
+  await expect(state().savePreferences({ nombre: 'Nombre Nuevo' })).rejects.toThrow('rechazado');
+  connectionChange(false);
+  await expect(state().savePreferences({ nombre: 'Nombre Nuevo' })).rejects.toThrow('Sin conexión');
+  expect(mockUpdate).toHaveBeenCalledTimes(1);
+  expect(state()).toMatchObject({ username: 'Cuenta A', isSavingPreferences: false });
+  expect(JSON.parse((await AsyncStorage.getItem(PROFILE))!).name).toBe('Cuenta A');
+});
+
 it('descarta lecturas y escrituras tardías al cambiar de cuenta y volver al mismo UID', async () => {
   authChange(null);
   authChange(a);
