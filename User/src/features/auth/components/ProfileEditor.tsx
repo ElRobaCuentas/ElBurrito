@@ -223,7 +223,7 @@ export const ProfileEditor = ({
       </View>
 
       <Text style={[styles.facultyHint, palette.subText]}>
-        Selecciona tu facultad para personalizar tu experiencia. Esta elección es opcional.
+        Si eliges tu facultad, se destacará en el mapa de Ciudad Universitaria. Es opcional.
       </Text>
 
       <FacultyPickerSheet
