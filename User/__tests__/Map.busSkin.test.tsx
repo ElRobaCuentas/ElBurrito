@@ -61,7 +61,7 @@ it('alterna la iluminación sin remontar el mapa ni recentrar la cámara', async
     const camera = renderer.root.findByType(Mapbox.Camera);
     const styleImport = renderer.root.findByType(Mapbox.StyleImport);
     const styleURL = 'mapbox://styles/elrobacuentas/cmxm90cpw00i201sef7g7eb67';
-    const view = { centerCoordinate: [-77.0837366, -12.0570520], zoomLevel: 15.301, heading: 318.179, pitch: 0 };
+    const view = { centerCoordinate: [-77.0833951, -12.0566895], zoomLevel: 15.301, heading: 330.663, pitch: 0 };
     expect(map.props).toMatchObject({ styleURL, pitchEnabled: false, maxPitch: 0 });
     expect(camera.props.defaultSettings).toEqual(view);
     expect(styleImport.props).toMatchObject({ id: 'basemap', existing: true, config: {
