@@ -26,10 +26,15 @@ const hapticOptions = {
 
 Mapbox.setAccessToken(MAPBOX_PUBLIC_TOKEN); 
 
-const UNMSM_STATIC_VIEW = { center: [-77.0830, -12.0575] as [number, number], zoom: 15.1 };
+const UNMSM_STATIC_VIEW = {
+  center: [-77.0833951, -12.0566895] as [number, number],
+  zoom: 15.301,
+};
+
 const UNMSM_CAMERA_SETTINGS = {
   centerCoordinate: UNMSM_STATIC_VIEW.center,
   zoomLevel: UNMSM_STATIC_VIEW.zoom,
+  heading: 330.663,
   pitch: 0,
 };
 const STANDARD_STYLE_URL =   'mapbox://styles/elrobacuentas/cmxm90cpw00i201sef7g7eb67';
@@ -257,15 +262,15 @@ showRoadLabels: true, }), [isDarkMode]);
   }, [currentPos]);
 
   useEffect(() => {
-    if (command === 'center') {
-      cameraRef.current?.setCamera({
-        ...UNMSM_CAMERA_SETTINGS,
-        animationDuration: 2000,
-        animationMode: 'flyTo'
-      });
-      setCommand(null);
-    }
-  }, [command]);
+  if (command === 'center') {
+    cameraRef.current?.setCamera({
+      ...UNMSM_CAMERA_SETTINGS,
+      animationDuration: 2000,
+      animationMode: 'flyTo',
+    });
+    setCommand(null);
+  }
+}, [command]);
 
   const selectedStop = useMemo(() => PARADEROS.find(p => p.id === selectedStopId), [selectedStopId]);
   const selectedFaculty = getFaculty(selectedFacultyId);
@@ -324,6 +329,7 @@ showRoadLabels: true, }), [isDarkMode]);
         styleURL={STANDARD_STYLE_URL}
         pitchEnabled={false}
         maxPitch={0}
+        
         onDidFinishLoadingMap={() => {
           setIsMapReady(true);
           // Forzar la posición inicial de la cámara tras cargar el mapa:
