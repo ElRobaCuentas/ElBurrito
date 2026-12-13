@@ -26,6 +26,29 @@ const hapticOptions = {
 Mapbox.setAccessToken(MAPBOX_PUBLIC_TOKEN); 
 
 const UNMSM_STATIC_VIEW = { center: [-77.0830, -12.0575] as [number, number], zoom: 15.1 };
+const UNMSM_CAMERA_SETTINGS = {
+  centerCoordinate: UNMSM_STATIC_VIEW.center,
+  zoomLevel: UNMSM_STATIC_VIEW.zoom,
+  pitch: 0,
+};
+const STANDARD_STYLE_URL =   'mapbox://styles/elrobacuentas/cmxm90cpw00i201sef7g7eb67';
+// ID habitual de Standard en Studio; pendiente de verificar con el JSON publicado.
+const STANDARD_IMPORT_ID = 'basemap';
+// El puente nativo de rnmapbox 10.2.10 acepta booleanos aunque su declaración solo admita strings.
+type StandardStyleConfig = {
+  lightPreset: 'day' | 'night';
+  showPointOfInterestLabels: boolean;
+  showTransitLabels: boolean;
+  showPlaceLabels: boolean;
+  showLandmarkIcons: boolean;
+  showLandmarkIconLabels: boolean;
+  showIndoorLabels: boolean;
+  showRoadLabels: boolean;
+};
+type StandardStyleImportProps = Omit<React.ComponentProps<typeof Mapbox.StyleImport>, 'config'> & {
+  config: StandardStyleConfig;
+};
+const StandardStyleImport = Mapbox.StyleImport as unknown as React.ComponentType<StandardStyleImportProps>;
 
 const UNMSM_BOUNDS = {
   ne: [-77.0600, -12.0300] as [number, number],
@@ -68,6 +91,14 @@ const BUS_SKIN_IMAGES = Object.fromEntries(
 const MAP_IMAGES = { ...BUS_SKIN_IMAGES, ...FACULTY_MAP_IMAGES };
 
 export const Map = ({ locations, isDarkMode }: MapProps) => {
+  const standardConfig = useMemo<StandardStyleConfig>(() => ({ lightPreset: isDarkMode ? 'night' : 'day',
+showPointOfInterestLabels: false,
+showTransitLabels: false,
+showPlaceLabels: false,
+showLandmarkIcons: false,
+showLandmarkIconLabels: false,
+showIndoorLabels: false,
+showRoadLabels: true, }), [isDarkMode]);
   const busIcon = useBusSkinStore(state => getBusSkinIconName(state.skin));
   const faculty = useUserStore(state => state.faculty);
   const highlightedFacultyId = isSelectableFacultyId(faculty) ? faculty : null;
@@ -221,8 +252,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
   useEffect(() => {
     if (command === 'center') {
       cameraRef.current?.setCamera({
-        centerCoordinate: UNMSM_STATIC_VIEW.center,
-        zoomLevel: UNMSM_STATIC_VIEW.zoom,
+        ...UNMSM_CAMERA_SETTINGS,
         animationDuration: 2000,
         animationMode: 'flyTo'
       });
@@ -279,27 +309,26 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
         scaleBarEnabled={false} 
         attributionEnabled={true} 
         logoEnabled={true}
-        styleURL={isDarkMode ? Mapbox.StyleURL.Dark : Mapbox.StyleURL.Street}
+        styleURL={STANDARD_STYLE_URL}
+        pitchEnabled={false}
+        maxPitch={0}
         onDidFinishLoadingMap={() => {
           setIsMapReady(true);
           // Forzar la posición inicial de la cámara tras cargar el mapa:
           // workaround para el comportamiento de Mapbox en Android que a veces
           // ignora defaultSettings en el primer frame y muestra otra posición.
           cameraRef.current?.setCamera({
-            centerCoordinate: UNMSM_STATIC_VIEW.center,
-            zoomLevel: UNMSM_STATIC_VIEW.zoom,
+            ...UNMSM_CAMERA_SETTINGS,
             animationDuration: 0,
           });
         }}
         onPress={() => clearSelection()}
       >
+        <StandardStyleImport id={STANDARD_IMPORT_ID} existing config={standardConfig} />
         <Mapbox.Camera 
           ref={cameraRef} 
           maxBounds={boundsActive ? UNMSM_BOUNDS : undefined}
-          defaultSettings={{ 
-            centerCoordinate: UNMSM_STATIC_VIEW.center, 
-            zoomLevel: UNMSM_STATIC_VIEW.zoom 
-          }} 
+          defaultSettings={UNMSM_CAMERA_SETTINGS}
         />
         
         <Mapbox.Images images={MAP_IMAGES} />
@@ -307,7 +336,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
         <Mapbox.ShapeSource id="routeSource" shape={RUTA_GEOJSON}>
           <Mapbox.LineLayer 
             id="routeLine" 
-            style={{ lineColor: COLORS.primary, lineWidth: 5, lineOpacity: 0.85 }} 
+            style={{ lineColor: COLORS.primary, lineWidth: 5, lineOpacity: 0.85, lineEmissiveStrength: 1,}} 
           />
         </Mapbox.ShapeSource>
 
@@ -322,6 +351,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
                 circleStrokeWidth: 4,
                 circleStrokeColor: radarBorderColor,
                 circleStrokeOpacity: radarOpacity,
+                circleEmissiveStrength: 1,
               }}
             />
           </Mapbox.ShapeSource>
@@ -368,6 +398,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
               circleRadius: 8, // Reducido (antes 9)
               circleColor: currentStopTheme.bg, 
               circlePitchAlignment: 'map',
+              circleEmissiveStrength: 1,
             }} 
           />
           {/* La letra "P" renderizada de forma nativa */}
@@ -383,6 +414,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
               // Pequeño efecto para que la letra se note más limpia
               textHaloColor: currentStopTheme.bg,
               textHaloWidth: 0.5,
+              textEmissiveStrength: 1,
             }} 
           />
         </Mapbox.ShapeSource>

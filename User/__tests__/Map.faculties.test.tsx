@@ -13,6 +13,7 @@ jest.mock('@rnmapbox/maps', () => {
     setAccessToken: jest.fn(),
     StyleURL: { Street: 'street', Dark: 'dark' },
     MapView: childrenOnly,
+    StyleImport: () => null,
     Camera: () => null,
     Images: () => null,
     ShapeSource: childrenOnly,
