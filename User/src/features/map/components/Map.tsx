@@ -1,9 +1,12 @@
-import React, { useEffect, useRef, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useMemo, useState } from 'react';
 import { StyleSheet, View, Text, Easing as RNEasing, Animated as RNAnimated } from 'react-native'; 
 import Mapbox from '@rnmapbox/maps';
 import { COLORS } from '../../../shared/theme/colors';
 import { PARADEROS, RUTA_GEOJSON, PARADEROS_GEOJSON} from '../constants/map_route';
 import { StopCard } from './StopCard'; 
+import { FacultyLayers, FACULTY_MAP_IMAGES } from './FacultyLayers';
+import { isSelectableFacultyId, SelectableFacultyId } from '../../../shared/config/avatars';
+import { useUserStore } from '../../../store/userStore';
 import { useMapStore } from '../../../store/mapStore'; 
 import { useBurritoStore, BusMovementStatus } from '../../../store/burritoLocationStore'; 
 import { BurritoLocation } from '../types';
@@ -62,10 +65,15 @@ const BUS_SKIN_IMAGES = Object.fromEntries(
   BUS_SKINS.map(skin => [getBusSkinIconName(skin.id), skin.mapImage]),
 );
 
+const MAP_IMAGES = { ...BUS_SKIN_IMAGES, ...FACULTY_MAP_IMAGES };
+
 export const Map = ({ locations, isDarkMode }: MapProps) => {
   const busIcon = useBusSkinStore(state => getBusSkinIconName(state.skin));
+  const faculty = useUserStore(state => state.faculty);
+  const highlightedFacultyId = isSelectableFacultyId(faculty) ? faculty : null;
   const cameraRef = useRef<Mapbox.Camera>(null);
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
+  const [selectedFacultyId, setSelectedFacultyId] = useState<SelectableFacultyId | null>(null);
   const { command, setCommand } = useMapStore();
   
   const busMovementStates = useBurritoStore((state) => state.busMovementStates);
@@ -116,6 +124,12 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
     }
     return () => { if (timer) clearTimeout(timer); };
   }, [selectedStopId]);
+
+  useEffect(() => {
+    if (!selectedFacultyId) return;
+    const timer = setTimeout(() => setSelectedFacultyId(null), 4000);
+    return () => clearTimeout(timer);
+  }, [selectedFacultyId]);
 
   useEffect(() => {
     if (!isMapReady) return;
@@ -217,6 +231,20 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
   }, [command]);
 
   const selectedStop = useMemo(() => PARADEROS.find(p => p.id === selectedStopId), [selectedStopId]);
+
+  const openStop = (stopId: string) => {
+    setSelectedFacultyId(null);
+    setSelectedStopId(prev => (prev === stopId ? null : stopId));
+  };
+
+  const toggleFaculty = useCallback((facultyId: SelectableFacultyId) => {
+    setSelectedFacultyId(prev => (prev === facultyId ? null : facultyId));
+  }, []);
+
+  const clearSelection = () => {
+    setSelectedStopId(null);
+    setSelectedFacultyId(null);
+  };
   
   // Tema actual para pintar tanto los círculos como el texto
   const currentStopTheme = isDarkMode ? STOP_COLORS.dark : STOP_COLORS.light;
@@ -263,7 +291,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
             animationDuration: 0,
           });
         }}
-        onPress={() => setSelectedStopId(null)}
+        onPress={() => clearSelection()}
       >
         <Mapbox.Camera 
           ref={cameraRef} 
@@ -274,8 +302,8 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
           }} 
         />
         
-        <Mapbox.Images images={BUS_SKIN_IMAGES} />
-        
+        <Mapbox.Images images={MAP_IMAGES} />
+
         <Mapbox.ShapeSource id="routeSource" shape={RUTA_GEOJSON}>
           <Mapbox.LineLayer 
             id="routeLine" 
@@ -299,6 +327,14 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
           </Mapbox.ShapeSource>
         )}
 
+        {/* FACULTADES: capa independiente, debajo de paraderos y del Burrito */}
+        <FacultyLayers
+          highlightedFacultyId={highlightedFacultyId}
+          selectedFacultyId={selectedFacultyId}
+          isDarkMode={isDarkMode}
+          onPress={toggleFaculty}
+        />
+
         {/* PARADEROS: Círculos pequeños con la letra "P" adentro */}
         <Mapbox.ShapeSource 
           id="stopsSource" 
@@ -312,7 +348,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
               ReactNativeHapticFeedback.trigger("impactLight", hapticOptions);
               analytics().logEvent('paradero_tocado', { nombre: stopName });
               
-              setSelectedStopId(prev => prev === stopId ? null : stopId);
+              openStop(stopId);
             }
           }}
         >

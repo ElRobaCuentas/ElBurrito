@@ -88,7 +88,7 @@ export const StopCard = ({ title, onClose }: Props) => {
           style={styles.contentWrapper}
         >
           <View style={styles.content}>
-            <Text style={styles.label}>Paradero UNMSM</Text>
+            <Text style={styles.label}>Paradero</Text>
             <Text style={[styles.title, { color: textColor }]} numberOfLines={2}>{title}</Text>
           </View>
         </Animated.View>

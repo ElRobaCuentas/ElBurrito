@@ -29,6 +29,9 @@ jest.mock('@rnmapbox/maps', () => {
 jest.mock('../src/store/burritoLocationStore', () => ({
   useBurritoStore: require('zustand').create(() => ({ busMovementStates: {} })),
 }));
+jest.mock('../src/store/userStore', () => ({
+  useUserStore: require('zustand').create(() => ({ faculty: null })),
+}));
 jest.mock('../src/features/map/components/StopCard', () => ({ StopCard: () => null }));
 jest.mock('react-native-reanimated', () => ({}));
 jest.mock('react-native-haptic-feedback', () => ({}));
@@ -70,6 +73,8 @@ it('cambia solo el icono y conserva el mapa y el seguimiento activos', async () 
     expect(images).toEqual({
       busIcon: require('../src/assets/bus.png'),
       busIconRed: require('../src/assets/buses/bus-red.png'),
+      facultyMarker: require('../src/assets/faculties/faculty-marker.png'),
+      facultyMarkerSelected: require('../src/assets/faculties/faculty-marker-selected.png'),
     });
     expect(loop).toHaveBeenCalledTimes(1);
     timing.mockClear();

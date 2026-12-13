@@ -281,7 +281,7 @@ describe('pantalla de personalización', () => {
 
   it('muestra la indicación de facultad y mantiene el nombre en solo lectura', async () => {
     const renderer = await render(<ProfilePersonalizationScreen />);
-    expect(hasText(renderer, 'Selecciona tu facultad para personalizar tu experiencia. Esta elección es opcional.')).toBe(true);
+    expect(hasText(renderer, 'Si eliges tu facultad, se destacará en el mapa de Ciudad Universitaria. Es opcional.')).toBe(true);
     expect(hasText(renderer, 'Ana')).toBe(true);
     expect(renderer.root.findAllByType(TextInput).filter(input => input.props.accessibilityLabel === 'Nombre')).toHaveLength(0);
   });
@@ -826,7 +826,7 @@ describe('edición desde el Drawer', () => {
   it('precarga y envía el nombre editado normalizado desde el Drawer', async () => {
     const renderer = await render(<CustomDrawer />);
     await openEditor(renderer);
-    expect(hasText(renderer, 'Selecciona tu facultad para personalizar tu experiencia. Esta elección es opcional.')).toBe(true);
+    expect(hasText(renderer, 'Si eliges tu facultad, se destacará en el mapa de Ciudad Universitaria. Es opcional.')).toBe(true);
     const input = nameInput(renderer)!;
     expect(input.props.value).toBe('Ana');
 
