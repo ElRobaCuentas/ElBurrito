@@ -148,9 +148,9 @@ export const MapScreen = () => {
             <TouchableOpacity
               onPress={handleOpenDrawerWithHaptic}
               activeOpacity={0.8}
-              style={styles.hamburgerButton}
+              style={[styles.hamburgerButton, { backgroundColor: isDarkMode ? '#182C3A' : '#FFFFFF' }]}
             >
-              <Icon name="menu" size={28} color="#333" />
+              <Icon name="menu" size={28} color={isDarkMode ? '#FFFFFF' : '#1A1A1A'} />
             </TouchableOpacity>
 
             {isBusResting && (
@@ -165,6 +165,7 @@ export const MapScreen = () => {
           {!connectionError && (
             <View style={{ flex: 1, justifyContent: 'flex-end', paddingBottom: insets.bottom }} pointerEvents="box-none">
               <FAB
+                isDarkMode={isDarkMode}
                 onCenterMap={() => {
                   analytics().logEvent('mapa_centrado');
                   setCommand('center');
@@ -242,7 +243,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   hamburgerButton: {
-    backgroundColor: 'white',
+    borderWidth: 1,
+    borderColor: 'rgba(0, 174, 239, 0.35)',
     width: 54,
     height: 54,
     borderRadius: 27,
