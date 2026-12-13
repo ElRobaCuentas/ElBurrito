@@ -4,6 +4,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   TouchableWithoutFeedback,
   View,
@@ -45,6 +46,8 @@ export const AvatarOptionsSheet = ({
 }: AvatarOptionsSheetProps) => {
   const [avatarEdit, setAvatarEdit] = useState<ProfileAvatar>();
   const [facultyEdit, setFacultyEdit] = useState<FacultyId | null>();
+  const [nameEdit, setNameEdit] = useState<string>();
+  const [nameError, setNameError] = useState<string | null>(null);
   const [taglineEdit, setTaglineEdit] = useState<{
     id: string | null;
     category: ReturnType<typeof getPortraitCategory>;
@@ -53,6 +56,7 @@ export const AvatarOptionsSheet = ({
   const submitInFlight = useRef(false);
 
   const palette = dark ? darkPalette : lightPalette;
+  const draftName = nameEdit === undefined ? (name ?? '') : nameEdit;
   const draftAvatar = avatarEdit ?? avatar;
   const draftFaculty = facultyEdit === undefined ? faculty : facultyEdit;
   const draftCategory = getPortraitCategory(draftAvatar);
@@ -69,8 +73,16 @@ export const AvatarOptionsSheet = ({
 
   const handleSave = async () => {
     if (saving || submitInFlight.current) return;
+    const trimmedName = draftName.trim();
+    if (trimmedName !== (name ?? '').trim() && trimmedName.length < 3) {
+      setNameError('El nombre debe tener al menos 3 caracteres.');
+      return;
+    }
     submitInFlight.current = true;
     const changes: StudentPreferencePatch = {};
+    if (nameEdit !== undefined && trimmedName !== (name ?? '').trim()) {
+      changes.nombre = trimmedName;
+    }
     if (avatarEdit !== undefined && avatarEdit !== avatar) changes.avatarPreferido = avatarEdit;
     if (facultyEdit !== undefined && facultyEdit !== faculty) changes.facultadPreferida = facultyEdit ?? NO_FACULTY;
     if (draftTaglineId !== taglineId || (!sameTaglineContext && draftTaglineId !== null)) {
@@ -107,6 +119,27 @@ export const AvatarOptionsSheet = ({
               Personaliza tu perfil
             </Text>
 
+            <View style={styles.nameField}>
+              <Text style={[styles.nameLabel, palette.text]}>Nombre</Text>
+              <TextInput
+                accessibilityLabel="Nombre"
+                style={[styles.nameInput, palette.field, palette.fieldText]}
+                value={draftName}
+                onChangeText={value => {
+                  setNameEdit(value);
+                  setNameError(null);
+                }}
+                editable={!saving}
+                placeholder="Tu nombre"
+                placeholderTextColor={dark ? '#A0A0A0' : '#777777'}
+                autoCapitalize="words"
+                autoCorrect={false}
+              />
+              {nameError && (
+                <Text style={[styles.nameError, palette.error]}>{nameError}</Text>
+              )}
+            </View>
+
             <ProfileEditor
               avatar={draftAvatar}
               faculty={draftFaculty}
@@ -116,7 +149,7 @@ export const AvatarOptionsSheet = ({
                 category: getPortraitCategory(nextAvatar),
                 faculty: nextFaculty,
               })}
-              name={name}
+              name={draftName}
               dark={dark}
               onAvatarChange={next => {
                 if (next !== draftAvatar) setAvatarEdit(next);
@@ -188,6 +221,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginRight: 8,
   },
+  nameField: { marginBottom: 16 },
+  nameLabel: {
+    fontSize: 13,
+    fontFamily: TYPOGRAPHY.primary.semiBold,
+    marginBottom: 8,
+  },
+  nameInput: {
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    fontFamily: TYPOGRAPHY.primary.regular,
+  },
+  nameError: { fontSize: 12, marginTop: 6 },
   actionText: { fontSize: 13 },
   save: { backgroundColor: COLORS.primary },
   saveDisabled: { opacity: 0.7 },
@@ -201,11 +248,17 @@ const styles = StyleSheet.create({
 const lightPalette = StyleSheet.create({
   sheet: { backgroundColor: '#FFFFFF' },
   text: { color: '#1A1A1A' },
+  field: { backgroundColor: '#F4F4F4' },
+  fieldText: { color: '#1A1A1A' },
+  error: { color: '#D32F2F' },
   segment: { backgroundColor: '#F4F4F4' },
 });
 
 const darkPalette = StyleSheet.create({
   sheet: { backgroundColor: '#1E1E1E' },
   text: { color: '#FFFFFF' },
+  field: { backgroundColor: '#2A2A2A' },
+  fieldText: { color: '#FFFFFF' },
+  error: { color: '#FF5252' },
   segment: { backgroundColor: '#2A2A2A' },
 });

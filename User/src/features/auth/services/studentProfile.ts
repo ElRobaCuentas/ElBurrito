@@ -113,6 +113,7 @@ export const recordStudentAccess = async (uid: string): Promise<void> => {
 };
 
 export type StudentPreferencePatch = Pick<ProfilePreferences, 'avatarPreferido' | 'facultadPreferida'> & {
+  nombre?: string;
   apodoPreferido?: string | null;
   personalizacionResuelta?: true;
 };
@@ -125,6 +126,12 @@ export const updateStudentPreferences = async (
   requireStudentSession(uid);
   const patch: StudentPreferencePatch = {};
   const { avatarPreferido, facultadPreferida, personalizacionResuelta } = changes;
+
+  if (changes.nombre !== undefined) {
+    const nombre = changes.nombre.trim();
+    if (nombre.length < 3) throw new Error('El nombre debe tener al menos 3 caracteres.');
+    patch.nombre = nombre;
+  }
 
   if (avatarPreferido !== undefined) {
     if (!isAvatarPreference(avatarPreferido)) {

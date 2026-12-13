@@ -242,6 +242,10 @@ export const useUserStore = create<UserState>()((set, get) => {
         throw new Error('Hay un guardado pendiente.');
       }
       const patch: StudentPreferencePatch = {};
+      const nombreEditado = changes.nombre !== undefined ? changes.nombre.trim() : undefined;
+      if (nombreEditado !== undefined && nombreEditado !== username.trim()) {
+        patch.nombre = nombreEditado;
+      }
       if (changes.avatarPreferido !== undefined && changes.avatarPreferido !== preferences.avatarPreferido) {
         patch.avatarPreferido = changes.avatarPreferido;
       }
@@ -269,7 +273,12 @@ export const useUserStore = create<UserState>()((set, get) => {
         await updateStudentPreferences(uuid, patch, preferences);
         const sessionStillCurrent = isCurrent(uuid, captured);
         if (!sessionStillCurrent) throw new Error('La sesión de estudiante cambió.');
-        applyConfirmed({ uid: uuid, name: username, email, preferences: readProfilePreferences({ ...preferences, ...patch }) });
+        applyConfirmed({
+          uid: uuid,
+          name: patch.nombre ?? username,
+          email,
+          preferences: readProfilePreferences({ ...preferences, ...patch }),
+        });
       } finally {
         const sessionStillCurrent = isCurrent(uuid, captured);
         if (sessionStillCurrent) {
