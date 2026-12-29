@@ -36,8 +36,8 @@ export const MapBranding = ({ isDarkMode }: MapBrandingProps) => {
   const config = MOVEMENT_CONFIG[busMovementStatus];
 
   const gradientColors = isDarkMode
-    ? ['rgba(30, 30, 30, 0.95)', COLORS.primary + '10']
-    : ['#FFFFFF', COLORS.primary + '30'];
+    ? ['#203846', '#182C3A']
+    : ['#FFFFFF', '#F1F9FC'];
 
   const dotColor = 
     busMovementStatus === 'moving' ? '#4CAF50' : 
@@ -77,7 +77,7 @@ const styles = StyleSheet.create({
     zIndex: 10,
     alignItems: 'center',
     ...Platform.select({
-      ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.1, shadowRadius: 10 },
+      ios: { shadowColor: '#102330', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.16, shadowRadius: 6 },
       android: { elevation: 6 }
     })
   },
@@ -89,7 +89,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 25,
     borderWidth: 1,
-    borderColor: 'rgba(150, 150, 150, 0.15)',
+    borderColor: 'rgba(0, 174, 239, 0.35)',
   },
   brandText: {
     fontSize: 20,
@@ -117,9 +117,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   statusLabel: {
-    fontSize: 7,
+    fontSize: 8,
     fontFamily: TYPOGRAPHY.primary.bold,
-    color: '#FFFFFF',
+    color: '#102330',
     letterSpacing: 0.8,
     textTransform: 'uppercase',
   },

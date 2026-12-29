@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useRef, useMemo, useState } from 'react';
-import { StyleSheet, View, Text, Easing as RNEasing, Animated as RNAnimated } from 'react-native'; 
+import { StyleSheet, View, Text, Easing as RNEasing, Animated as RNAnimated } from 'react-native';
 import Mapbox from '@rnmapbox/maps';
 import { COLORS } from '../../../shared/theme/colors';
 import { PARADEROS, RUTA_GEOJSON, PARADEROS_GEOJSON} from '../constants/map_route';
-import { StopCard } from './StopCard'; 
+import { StopCard } from './StopCard';
+import { FacultyCard } from './FacultyCard';
 import { FacultyLayers, FACULTY_MAP_IMAGES } from './FacultyLayers';
-import { isSelectableFacultyId, SelectableFacultyId } from '../../../shared/config/avatars';
+import { getFaculty, isSelectableFacultyId, SelectableFacultyId } from '../../../shared/config/avatars';
 import { useUserStore } from '../../../store/userStore';
-import { useMapStore } from '../../../store/mapStore'; 
-import { useBurritoStore, BusMovementStatus } from '../../../store/burritoLocationStore'; 
+import { useMapStore } from '../../../store/mapStore';
+import { useBurritoStore, BusMovementStatus } from '../../../store/burritoLocationStore';
 import { BurritoLocation } from '../types';
 import Reanimated, { FadeInDown, FadeOutDown, Easing } from 'react-native-reanimated';
 import ReactNativeHapticFeedback from "react-native-haptic-feedback";
@@ -16,16 +17,43 @@ import analytics from '@react-native-firebase/analytics';
 import { BUS_SKINS, getBusSkinIconName } from '../../../shared/config/busSkins';
 import { useBusSkinStore } from '../../../store/busSkinStore';
 
-import { MAPBOX_PUBLIC_TOKEN } from '@env'; 
+import { MAPBOX_PUBLIC_TOKEN } from '@env';
 
 const hapticOptions = {
   enableVibrateFallback: true,
   ignoreAndroidSystemSettings: false,
 };
 
-Mapbox.setAccessToken(MAPBOX_PUBLIC_TOKEN); 
+Mapbox.setAccessToken(MAPBOX_PUBLIC_TOKEN);
 
-const UNMSM_STATIC_VIEW = { center: [-77.0830, -12.0575] as [number, number], zoom: 15.1 };
+const UNMSM_STATIC_VIEW = {
+  center: [-77.0833951, -12.0566895] as [number, number],
+  zoom: 15.301,
+};
+
+const UNMSM_CAMERA_SETTINGS = {
+  centerCoordinate: UNMSM_STATIC_VIEW.center,
+  zoomLevel: UNMSM_STATIC_VIEW.zoom,
+  heading: 330.663,
+  pitch: 0,
+};
+const STANDARD_STYLE_URL =   'mapbox://styles/elrobacuentas/cmxm90cpw00i201sef7g7eb67';
+// ID habitual de Standard en Studio; pendiente de verificar con el JSON publicado.
+const STANDARD_IMPORT_ID = 'basemap';
+// El puente nativo de rnmapbox 10.2.10 acepta booleanos aunque su declaración solo admita strings.
+type StandardStyleConfig = {
+  lightPreset: 'day' | 'night';
+  showPointOfInterestLabels: boolean;
+  showTransitLabels: boolean;
+  showPlaceLabels: boolean;
+  showLandmarkIcons: boolean;
+  showLandmarkIconLabels: boolean;
+  showRoadLabels: boolean;
+};
+type StandardStyleImportProps = Omit<React.ComponentProps<typeof Mapbox.StyleImport>, 'config'> & {
+  config: StandardStyleConfig;
+};
+const StandardStyleImport = Mapbox.StyleImport as unknown as React.ComponentType<StandardStyleImportProps>;
 
 const UNMSM_BOUNDS = {
   ne: [-77.0600, -12.0300] as [number, number],
@@ -45,21 +73,23 @@ const STOP_COLORS = {
 //! Función para snapear a la ruta (opcional, puede causar que el bus "salte" si el GPS es inexacto)
 // const snapToRoute = (lat: number, lng: number) => {
 //   let minDistance = Infinity;
-//   let closestPoint = [lng, lat]; 
+//   let closestPoint = [lng, lat];
 //   RUTA_GEOJSON.geometry.coordinates.forEach((coord: number[]) => {
 //     const dist = calculateDistance(lat, lng, coord[1], coord[0]);
 //     if (dist < minDistance) {
 //       minDistance = dist;
-//       closestPoint = coord; 
+//       closestPoint = coord;
 //     }
 //   });
-//   return closestPoint; 
+//   return closestPoint;
 // };
 
 interface MapProps {
   locations: Record<string, BurritoLocation>;
   isDarkMode: boolean;
 }
+
+type MapSelection = { kind: 'stop'; id: string } | { kind: 'faculty'; id: SelectableFacultyId };
 
 const BUS_SKIN_IMAGES = Object.fromEntries(
   BUS_SKINS.map(skin => [getBusSkinIconName(skin.id), skin.mapImage]),
@@ -68,14 +98,24 @@ const BUS_SKIN_IMAGES = Object.fromEntries(
 const MAP_IMAGES = { ...BUS_SKIN_IMAGES, ...FACULTY_MAP_IMAGES };
 
 export const Map = ({ locations, isDarkMode }: MapProps) => {
+  const standardConfig = useMemo<StandardStyleConfig>(() => ({ lightPreset: isDarkMode ? 'night' : 'day',
+showPointOfInterestLabels: false,
+showTransitLabels: false,
+showPlaceLabels: false,
+showLandmarkIcons: false,
+showLandmarkIconLabels: false,
+showRoadLabels: true, }), [isDarkMode]);
   const busIcon = useBusSkinStore(state => getBusSkinIconName(state.skin));
   const faculty = useUserStore(state => state.faculty);
   const highlightedFacultyId = isSelectableFacultyId(faculty) ? faculty : null;
   const cameraRef = useRef<Mapbox.Camera>(null);
-  const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
-  const [selectedFacultyId, setSelectedFacultyId] = useState<SelectableFacultyId | null>(null);
+  const [selection, setSelection] = useState<MapSelection | null>(null);
+  const selectedStopId = selection?.kind === 'stop' ? selection.id : null;
+  const selectedFacultyId = selection?.kind === 'faculty' && selection.id !== highlightedFacultyId
+    ? selection.id
+    : null;
   const { command, setCommand } = useMapStore();
-  
+
   const busMovementStates = useBurritoStore((state) => state.busMovementStates);
 
   const burritoLocation = useMemo(() => {
@@ -101,7 +141,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
 
   const latAnim = useRef(new RNAnimated.Value(UNMSM_STATIC_VIEW.center[1])).current;
   const lngAnim = useRef(new RNAnimated.Value(UNMSM_STATIC_VIEW.center[0])).current;
-  
+
   const [currentPos, setCurrentPos] = useState<number[] | null>(null);
   const [currentHeading, setCurrentHeading] = useState<number>(0);
 
@@ -118,18 +158,19 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
   }, []);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    if (selectedStopId) {
-      timer = setTimeout(() => setSelectedStopId(null), 5000); 
-    }
-    return () => { if (timer) clearTimeout(timer); };
-  }, [selectedStopId]);
+    if (!selection) return;
+    const timer = setTimeout(() => {
+      setSelection(current => current === selection ? null : current);
+    }, selection.kind === 'stop' ? 5000 : 4000);
+    return () => clearTimeout(timer);
+  }, [selection]);
 
   useEffect(() => {
-    if (!selectedFacultyId) return;
-    const timer = setTimeout(() => setSelectedFacultyId(null), 4000);
-    return () => clearTimeout(timer);
-  }, [selectedFacultyId]);
+    if (!highlightedFacultyId) return;
+    setSelection(current => current?.kind === 'faculty' && current.id === highlightedFacultyId
+      ? null
+      : current);
+  }, [highlightedFacultyId]);
 
   useEffect(() => {
     if (!isMapReady) return;
@@ -143,14 +184,14 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
 
     if (busMovementStatus === 'offline') return;
 
-    let duration = busMovementStatus === 'stopped' ? 2500 : 1200; 
+    let duration = busMovementStatus === 'stopped' ? 2500 : 1200;
 
     const loop = RNAnimated.loop(
       RNAnimated.timing(radarAnimValue, {
         toValue: 1,
         duration: duration,
         easing: RNEasing.out(RNEasing.ease),
-        useNativeDriver: false, 
+        useNativeDriver: false,
       })
     );
 
@@ -169,25 +210,25 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
 
   useEffect(() => {
     if (burritoLocation) {
-      if (burritoLocation.isActive === false) return; 
+      if (burritoLocation.isActive === false) return;
 
       // const snappedCoords = snapToRoute(burritoLocation.latitude, burritoLocation.longitude);
       const rawCoords = [burritoLocation.longitude, burritoLocation.latitude];
-      
+
       const timeStr = burritoLocation.timestamp ? new Date(burritoLocation.timestamp).toLocaleTimeString() : 'N/A';
       const logMsg = `T:${timeStr} | L:${burritoLocation.latitude.toFixed(4)},${burritoLocation.longitude.toFixed(4)}`;
-      
+
       setDebugLogs(prev => {
         const newLogs = [logMsg, ...prev];
         return newLogs.slice(0, 5);
       });
 
       if (isFirstBusLoad) {
-        lngAnim.setValue(rawCoords[0]); 
-        setCurrentPos(rawCoords);       
-        latAnim.setValue(rawCoords[1]); 
+        lngAnim.setValue(rawCoords[0]);
+        setCurrentPos(rawCoords);
+        latAnim.setValue(rawCoords[1]);
         setCurrentHeading((burritoLocation.heading || 0) - 90);
-        setIsFirstBusLoad(false); 
+        setIsFirstBusLoad(false);
       } else {
         latAnim.stopAnimation();
         lngAnim.stopAnimation();
@@ -196,7 +237,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
           RNAnimated.timing(latAnim, { toValue: rawCoords[1], duration: 2000, easing: RNEasing.linear, useNativeDriver: false }),
           RNAnimated.timing(lngAnim, { toValue: rawCoords[0], duration: 2000, easing: RNEasing.linear, useNativeDriver: false }),
         ]).start();
-        
+
         setCurrentHeading((burritoLocation.heading || 0) - 90);
       }
     }
@@ -211,7 +252,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
   }, []);
 
   const busShape = useMemo(() => {
-    if (!currentPos) return null; 
+    if (!currentPos) return null;
     return {
       type: 'Feature' as const,
       geometry: { type: 'Point' as const, coordinates: currentPos }
@@ -219,39 +260,43 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
   }, [currentPos]);
 
   useEffect(() => {
-    if (command === 'center') {
-      cameraRef.current?.setCamera({
-        centerCoordinate: UNMSM_STATIC_VIEW.center,
-        zoomLevel: UNMSM_STATIC_VIEW.zoom,
-        animationDuration: 2000,
-        animationMode: 'flyTo'
-      });
-      setCommand(null);
-    }
-  }, [command]);
+  if (command === 'center') {
+    cameraRef.current?.setCamera({
+      ...UNMSM_CAMERA_SETTINGS,
+      animationDuration: 2000,
+      animationMode: 'flyTo',
+    });
+    setCommand(null);
+  }
+}, [command]);
 
   const selectedStop = useMemo(() => PARADEROS.find(p => p.id === selectedStopId), [selectedStopId]);
+  const selectedFaculty = getFaculty(selectedFacultyId);
+  const closeCard = () => setSelection(current => current === selection ? null : current);
 
   const openStop = (stopId: string) => {
-    setSelectedFacultyId(null);
-    setSelectedStopId(prev => (prev === stopId ? null : stopId));
+    setSelection(current => current?.kind === 'stop' && current.id === stopId
+      ? null
+      : { kind: 'stop', id: stopId });
   };
 
   const toggleFaculty = useCallback((facultyId: SelectableFacultyId) => {
-    setSelectedFacultyId(prev => (prev === facultyId ? null : facultyId));
-  }, []);
+    if (facultyId === highlightedFacultyId) return;
+    setSelection(current => current?.kind === 'faculty' && current.id === facultyId
+      ? null
+      : { kind: 'faculty', id: facultyId });
+  }, [highlightedFacultyId]);
 
   const clearSelection = () => {
-    setSelectedStopId(null);
-    setSelectedFacultyId(null);
+    setSelection(null);
   };
-  
+
   // Tema actual para pintar tanto los círculos como el texto
   const currentStopTheme = isDarkMode ? STOP_COLORS.dark : STOP_COLORS.light;
 
   let radarBorderColor = COLORS.primary;
   let radarBgColor = 'rgba(0, 174, 239, 0.35)';
-  
+
   if (busMovementStatus === 'stopped') {
     radarBorderColor = '#FF9800';
     radarBgColor = 'rgba(255, 152, 0, 0.35)';
@@ -262,7 +307,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
 
   return (
     <View style={styles.container}>
-      
+
       {SHOW_DEBUG_PANEL && __DEV__ && (
         <View style={styles.debugPanel}>
           <Text style={styles.debugTitle}>RADAR DE DATOS RAW</Text>
@@ -275,39 +320,39 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
       )}
 
       <Mapbox.MapView
-        style={styles.map} 
-        scaleBarEnabled={false} 
-        attributionEnabled={true} 
+        style={styles.map}
+        scaleBarEnabled={false}
+        attributionEnabled={true}
         logoEnabled={true}
-        styleURL={isDarkMode ? Mapbox.StyleURL.Dark : Mapbox.StyleURL.Street}
+        styleURL={STANDARD_STYLE_URL}
+        pitchEnabled={false}
+        maxPitch={0}
+
         onDidFinishLoadingMap={() => {
           setIsMapReady(true);
           // Forzar la posición inicial de la cámara tras cargar el mapa:
           // workaround para el comportamiento de Mapbox en Android que a veces
           // ignora defaultSettings en el primer frame y muestra otra posición.
           cameraRef.current?.setCamera({
-            centerCoordinate: UNMSM_STATIC_VIEW.center,
-            zoomLevel: UNMSM_STATIC_VIEW.zoom,
+            ...UNMSM_CAMERA_SETTINGS,
             animationDuration: 0,
           });
         }}
         onPress={() => clearSelection()}
       >
-        <Mapbox.Camera 
-          ref={cameraRef} 
+        <StandardStyleImport id={STANDARD_IMPORT_ID} existing config={standardConfig} />
+        <Mapbox.Camera
+          ref={cameraRef}
           maxBounds={boundsActive ? UNMSM_BOUNDS : undefined}
-          defaultSettings={{ 
-            centerCoordinate: UNMSM_STATIC_VIEW.center, 
-            zoomLevel: UNMSM_STATIC_VIEW.zoom 
-          }} 
+          defaultSettings={UNMSM_CAMERA_SETTINGS}
         />
-        
+
         <Mapbox.Images images={MAP_IMAGES} />
 
         <Mapbox.ShapeSource id="routeSource" shape={RUTA_GEOJSON}>
-          <Mapbox.LineLayer 
-            id="routeLine" 
-            style={{ lineColor: COLORS.primary, lineWidth: 5, lineOpacity: 0.85 }} 
+          <Mapbox.LineLayer
+            id="routeLine"
+            style={{ lineColor: COLORS.primary, lineWidth: 5, lineOpacity: 0.85, lineEmissiveStrength: 1,}}
           />
         </Mapbox.ShapeSource>
 
@@ -322,6 +367,7 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
                 circleStrokeWidth: 4,
                 circleStrokeColor: radarBorderColor,
                 circleStrokeOpacity: radarOpacity,
+                circleEmissiveStrength: 1,
               }}
             />
           </Mapbox.ShapeSource>
@@ -336,43 +382,45 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
         />
 
         {/* PARADEROS: Círculos pequeños con la letra "P" adentro */}
-        <Mapbox.ShapeSource 
-          id="stopsSource" 
+        <Mapbox.ShapeSource
+          id="stopsSource"
           shape={PARADEROS_GEOJSON}
+          hitbox={{ width: 32, height: 32 }}
           onPress={(event) => {
             const feature = event.features[0];
             if (feature && feature.properties) {
               const stopId = feature.properties.id;
               const stopName = feature.properties.name;
-              
+
               ReactNativeHapticFeedback.trigger("impactLight", hapticOptions);
               analytics().logEvent('paradero_tocado', { nombre: stopName });
-              
+
               openStop(stopId);
             }
           }}
         >
           {/* Círculo de Borde Exterior */}
-          <Mapbox.CircleLayer 
-            id="stopsLayerOuter" 
+          <Mapbox.CircleLayer
+            id="stopsLayerOuter"
             style={{
               circleRadius: 10, // Reducido (antes 12)
-              circleColor: currentStopTheme.border, 
+              circleColor: currentStopTheme.border,
               circlePitchAlignment: 'map',
-            }} 
+            }}
           />
           {/* Círculo de Fondo Interior */}
-          <Mapbox.CircleLayer 
-            id="stopsLayerInner" 
+          <Mapbox.CircleLayer
+            id="stopsLayerInner"
             style={{
               circleRadius: 8, // Reducido (antes 9)
-              circleColor: currentStopTheme.bg, 
+              circleColor: currentStopTheme.bg,
               circlePitchAlignment: 'map',
-            }} 
+              circleEmissiveStrength: 1,
+            }}
           />
           {/* La letra "P" renderizada de forma nativa */}
-          <Mapbox.SymbolLayer 
-            id="stopsTextLayer" 
+          <Mapbox.SymbolLayer
+            id="stopsTextLayer"
             style={{
               textField: 'P',
               textSize: 10, // Letra pequeña para encajar en el radio 8
@@ -383,47 +431,52 @@ export const Map = ({ locations, isDarkMode }: MapProps) => {
               // Pequeño efecto para que la letra se note más limpia
               textHaloColor: currentStopTheme.bg,
               textHaloWidth: 0.5,
-            }} 
+              textEmissiveStrength: 1,
+            }}
           />
         </Mapbox.ShapeSource>
 
         {showBusOnMap && busShape && (
           <Mapbox.ShapeSource id="busSource" shape={busShape as any}>
-            <Mapbox.SymbolLayer 
-              id="busLayer" 
-              style={{ 
+            <Mapbox.SymbolLayer
+              id="busLayer"
+              style={{
                 iconImage: busIcon,
-                iconSize: 0.08, 
-                iconRotate: currentHeading, 
-                iconRotationAlignment: 'map', 
-                iconAllowOverlap: true, 
-                iconIgnorePlacement: true 
-              }} 
+                iconSize: 0.08,
+                iconRotate: currentHeading,
+                iconRotationAlignment: 'map',
+                iconAllowOverlap: true,
+                iconIgnorePlacement: true
+              }}
             />
           </Mapbox.ShapeSource>
         )}
       </Mapbox.MapView>
 
-      {selectedStop && (
-        <Reanimated.View 
-          key={selectedStop.id} 
-          entering={FadeInDown.springify().stiffness(400).damping(25).mass(0.5)} 
-          exiting={FadeOutDown.duration(150).easing(Easing.in(Easing.ease))} 
-          style={styles.cardWrapper} 
+      {selection && (selectedStop || selectedFaculty) && (
+        <Reanimated.View
+          key={`${selection.kind}:${selection.id}`}
+          entering={FadeInDown.springify().stiffness(400).damping(25).mass(0.5)}
+          exiting={FadeOutDown.duration(150).easing(Easing.in(Easing.ease))}
+          style={styles.cardWrapper}
           pointerEvents="box-none"
         >
-          <StopCard title={selectedStop.name || 'Paradero'} onClose={() => setSelectedStopId(null)} />
+          {selectedStop ? (
+            <StopCard title={selectedStop.name || 'Paradero'} onClose={closeCard} />
+          ) : selectedFaculty && (
+            <FacultyCard title={selectedFaculty.label} isDarkMode={isDarkMode} onClose={closeCard} />
+          )}
         </Reanimated.View>
       )}
     </View>
   );
 };
 
-const styles = StyleSheet.create({ 
-  container: { flex: 1 }, 
-  map: { flex: 1 }, 
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  map: { flex: 1 },
   cardWrapper: { position: 'absolute', bottom: 40, alignSelf: 'center', zIndex: 100, elevation: 10 },
-  
+
   debugPanel: {
     position: 'absolute',
     top: 100,
@@ -433,7 +486,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     zIndex: 999,
     elevation: 10,
-    pointerEvents: 'none' 
+    pointerEvents: 'none'
   },
   debugTitle: { color: '#00FFFF', fontSize: 10, fontWeight: 'bold', marginBottom: 5 },
   debugText: { color: '#00FF00', fontSize: 11, fontFamily: 'monospace' },

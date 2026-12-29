@@ -527,27 +527,27 @@ describe('personalización del Burrito desde el Drawer', () => {
 
   it('mantiene el editor de perfil y descarta la selección del bus al cancelar', async () => {
     const renderer = await render(<CustomDrawer />);
-    expect(hasText(renderer, 'Personalizar perfil')).toBe(true);
-    await pressText(renderer, 'Personalizar El Burrito');
+    expect(hasText(renderer, 'Mi perfil')).toBe(true);
+    await pressText(renderer, 'Mi Burrito');
     await pressLabel(renderer, 'Rojo');
     await pressText(renderer, 'Cancelar');
     expect(renderer.root.findAllByType(BusSkinSheet)).toHaveLength(0);
     expect(AsyncStorage.setItem).not.toHaveBeenCalled();
     expect(mockLogEvent).not.toHaveBeenCalled();
 
-    await pressText(renderer, 'Personalizar El Burrito');
+    await pressText(renderer, 'Mi Burrito');
     const original = renderer.root.findAllByType(TouchableOpacity)
       .find(button => button.props.accessibilityLabel === 'Celeste');
     expect(original?.props.accessibilityState.selected).toBe(true);
     await pressText(renderer, 'Cancelar');
-    await pressText(renderer, 'Personalizar perfil');
+    await pressText(renderer, 'Mi perfil');
     expect(hasText(renderer, 'Personaliza tu perfil')).toBe(true);
   });
 
   it('guarda solo en el dispositivo y registra únicamente el cambio confirmado', async () => {
     const renderer = await render(<CustomDrawer />);
     mockLogEvent.mockRejectedValueOnce(new Error('analytics unavailable'));
-    await pressText(renderer, 'Personalizar El Burrito');
+    await pressText(renderer, 'Mi Burrito');
     await pressLabel(renderer, 'Rojo');
     await pressText(renderer, 'Guardar');
     expect(renderer.root.findAllByType(BusSkinSheet)).toHaveLength(0);
@@ -555,7 +555,7 @@ describe('personalización del Burrito desde el Drawer', () => {
     expect(storeState.savePreferences).not.toHaveBeenCalled();
     expect(mockLogEvent).toHaveBeenCalledWith('bus_skin_cambiada', { skin: 'rojo' });
 
-    await pressText(renderer, 'Personalizar El Burrito');
+    await pressText(renderer, 'Mi Burrito');
     await pressText(renderer, 'Guardar');
     expect(mockLogEvent).toHaveBeenCalledTimes(1);
     expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
@@ -564,7 +564,7 @@ describe('personalización del Burrito desde el Drawer', () => {
   it('mantiene el modal y el borrador tras un error de almacenamiento', async () => {
     jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('disk unavailable'));
     const renderer = await render(<CustomDrawer />);
-    await pressText(renderer, 'Personalizar El Burrito');
+    await pressText(renderer, 'Mi Burrito');
     await pressLabel(renderer, 'Rojo');
     await pressText(renderer, 'Guardar');
     expect(hasText(renderer, 'No se pudo guardar la selección. Inténtalo de nuevo.')).toBe(true);
@@ -579,7 +579,7 @@ describe('personalización del Burrito desde el Drawer', () => {
 
 describe('edición desde el Drawer', () => {
   const openEditor = async (renderer: TestRenderer.ReactTestRenderer) => {
-    await pressText(renderer, 'Personalizar perfil');
+    await pressText(renderer, 'Mi perfil');
     expect(hasText(renderer, 'Personaliza tu perfil')).toBe(true);
   };
 

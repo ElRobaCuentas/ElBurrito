@@ -3,14 +3,13 @@ import {
   View, Text, StyleSheet, TouchableOpacity,
   Switch, Dimensions, TouchableWithoutFeedback, TextInput,
   Modal, KeyboardAvoidingView, Platform, Alert, ActivityIndicator,
-  BackHandler
+  BackHandler, ScrollView
 } from 'react-native';
 import { useDrawerStore } from '../../../store/drawerStore';
 import { useUserStore } from '../../../store/userStore';
 import { useThemeStore } from '../../../store/themeStore'; 
 import { COLORS } from '../../../shared/theme/colors';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import LinearGradient from 'react-native-linear-gradient';
 import Animated, { 
   useSharedValue, useAnimatedStyle, withSpring, withTiming, 
   Layout 
@@ -106,8 +105,16 @@ export const CustomDrawer = () => {
     card:           isDarkMode ? '#1E1E1E'          : '#FFFFFF', 
     text:           isDarkMode ? '#FFFFFF'          : '#1A1A1A', 
     subText:        isDarkMode ? '#A0A0A0'          : '#666666', 
-    headerGradient: isDarkMode ? ['#0F172A','#1E293B'] : [COLORS.primary,'#00AEEF'], 
   };
+
+  const drawerTheme = isDarkMode
+    ? { bg: '#111E28', header: '#182C3A', card: '#182C3A', border: '#294353', text: '#F1F5F9', subText: '#9EB3C4', icon: '#203F50', logout: '#34252D', logoutText: '#FFAAAA' }
+    : { bg: '#F2F6F8', header: '#E3F4FB', card: '#FFFFFF', border: '#DFE8ED', text: '#182C3A', subText: '#64748B', icon: '#E3F4FB', logout: '#FFF1F1', logoutText: '#B42318' };
+  const accent = '#00AEEF';
+  const cardStyle = [styles.bentoCard, { backgroundColor: drawerTheme.card, borderColor: drawerTheme.border }];
+  const iconStyle = [styles.iconCircle, { backgroundColor: drawerTheme.icon }];
+  const titleStyle = [styles.bentoTitle, { color: drawerTheme.text }];
+  const subtitleStyle = [styles.bentoSubtitle, { color: drawerTheme.subText }];
 
   const presentation = getProfilePresentation(avatar, faculty, taglineId);
 
@@ -179,109 +186,96 @@ export const CustomDrawer = () => {
         <Animated.View style={[styles.backdrop, animatedBackdropStyle, { display: isOpen ? 'flex' : 'none' }]} />
       </TouchableWithoutFeedback>
       
-      <Animated.View style={[styles.drawerContainer, { backgroundColor: theme.bg }, animatedDrawerStyle]}>
-        
-        <LinearGradient colors={theme.headerGradient} style={styles.header}>
-          <Text style={styles.brandText}>EL BURRITO</Text>
-          <Text style={styles.brandSubtext}>by well.</Text>
-        </LinearGradient>
-
-        <View style={styles.avatarWrapper}>
-          <View style={[styles.avatarShadow, { borderColor: theme.bg }]}>
-            <AvatarPreview avatar={presentation.avatar} style={styles.avatarPreview} />
+      <Animated.View style={[styles.drawerContainer, { backgroundColor: drawerTheme.bg }, animatedDrawerStyle]}>
+        <ScrollView style={styles.scrollView} contentContainerStyle={styles.drawerContent}>
+          <View style={[styles.header, { backgroundColor: drawerTheme.header, borderColor: drawerTheme.border }]}>
+            <Text style={[styles.brandText, { color: drawerTheme.text }]}>EL BURRITO</Text>
+            <Text style={[styles.brandSubtext, { color: drawerTheme.subText }]}>by well.</Text>
+            <View style={[styles.avatarRing, { borderColor: accent }]}>
+              <AvatarPreview avatar={presentation.avatar} style={styles.avatarPreview} />
+            </View>
+            <Text style={[styles.userName, { color: drawerTheme.text }]}>{username || 'Sanmarquino'}</Text>
+            <View style={[styles.facultyBadge, { backgroundColor: drawerTheme.card }]}>
+              <Icon name="school-outline" size={14} color={accent} />
+              <Text style={[styles.facultyText, { color: drawerTheme.text }]}>
+                {presentation.badge.toUpperCase()}
+              </Text>
+            </View>
+            {presentation.subtitle && (
+              <Text style={[styles.facultyUnderText, { color: drawerTheme.subText }]}>
+                {presentation.subtitle}
+              </Text>
+            )}
           </View>
-        </View>
 
-        <View style={styles.userInfo}>
-          <Text style={[styles.userName, { color: theme.text }]}>{username || 'Sanmarquino'}</Text>
-          <View style={[styles.facultyBadge, { backgroundColor: COLORS.primary + '20' }]}>
-            <Icon name="school-outline" size={14} color={COLORS.primary} />
-            <Text style={[styles.facultyText, { color: COLORS.primary }]}>
-              {presentation.badge.toUpperCase()}
-            </Text>
-          </View>
-          {presentation.subtitle && (
-            <Text style={[styles.facultyUnderText, { color: theme.subText }]}>
-              {presentation.subtitle}
-            </Text>
-          )}
-        </View>
+          <Animated.View layout={Layout.springify()} style={styles.grid}>
+            <View style={styles.bentoRow}>
+              <TouchableOpacity accessibilityRole="button" style={cardStyle} onPress={() => {
+                const next = { id: ++avatarSheetId.current, uid: uuid };
+                setAvatarSheet(current => current?.uid === uuid ? current : next);
+              }}>
+                <View style={iconStyle}>
+                  <Icon name="account-edit-outline" size={20} color={accent} />
+                </View>
+                <Text style={titleStyle}>Mi perfil</Text>
+                <View style={styles.bentoDetail}><Text style={subtitleStyle}>Personalizar</Text></View>
+              </TouchableOpacity>
 
-        <View style={styles.content}>
-          <View style={styles.bentoRow}>
-            <View style={[styles.bentoCard, { backgroundColor: theme.card }]}>
-              <View style={[styles.iconCircle, { backgroundColor: COLORS.primary + '15', marginBottom: 8 }]}>
-                <Icon name={isDarkMode ? 'weather-night' : 'weather-sunny'} size={20} color={COLORS.primary} />
-              </View>
-              <Text style={[styles.bentoTitle, { color: theme.text }]}>Tema</Text>
-              <Switch 
-                style={{ marginTop: 5, transform: [{ scale: 0.8 }] }} 
-                value={isDarkMode} 
-                onValueChange={() => {
-                  analytics().logEvent(!isDarkMode ? 'modo_oscuro_activado' : 'modo_claro_activado'); // ← NUEVO
-                  toggleTheme();
-                }} 
-                trackColor={{ false: '#D1D1D1', true: COLORS.primary }} 
-                thumbColor={isDarkMode ? COLORS.primary : '#f4f3f4'} 
-              />
+              <TouchableOpacity accessibilityRole="button" style={cardStyle} onPress={() => setBusSkinSheet(true)}>
+                <View style={iconStyle}>
+                  <Icon name="bus" size={20} color={accent} />
+                </View>
+                <Text style={titleStyle}>Mi Burrito</Text>
+                <View style={styles.bentoDetail}><Text style={subtitleStyle}>Personalizar</Text></View>
+              </TouchableOpacity>
             </View>
 
-            <TouchableOpacity 
-              style={[styles.bentoCard, { backgroundColor: theme.card }]} 
-              onPress={() => setModalVisible(true)}
-            >
-              <View style={[styles.iconCircle, { backgroundColor: '#FFD700' + '20', marginBottom: 8 }]}>
-                <Icon name="star" size={20} color="#FFD700" />
-              </View>
-              <Text style={[styles.bentoTitle, { color: theme.text }]}>Opinar</Text>
-              <Text style={[styles.bentoSubtitle, { color: COLORS.primary, marginTop: 10 }]}>Feedback</Text>
-            </TouchableOpacity>
-          </View>
-
-          <Animated.View layout={Layout.springify()} style={[styles.menuCard, { backgroundColor: theme.card, marginTop: 12 }]}>
-            <TouchableOpacity style={styles.menuItemSpace} onPress={() => {
-              const next = { id: ++avatarSheetId.current, uid: uuid };
-              setAvatarSheet(current => current?.uid === uuid ? current : next);
-            }}>
-              <View style={styles.row}>
-                <View style={[styles.iconCircle, { backgroundColor: COLORS.primary + '15' }]}>
-                  <Icon name="account-edit-outline" size={20} color={COLORS.primary} />
+            <View style={styles.bentoRow}>
+              <View style={cardStyle}>
+                <View style={iconStyle}>
+                  <Icon name={isDarkMode ? 'weather-night' : 'weather-sunny'} size={20} color={accent} />
                 </View>
-                <Text style={[styles.menuText, { color: theme.text }]}>Personalizar perfil</Text>
-              </View>
-              <Icon name="chevron-right" size={22} color={COLORS.primary} />
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.menuItemSpace} onPress={() => setBusSkinSheet(true)}>
-              <View style={styles.row}>
-                <View style={[styles.iconCircle, { backgroundColor: COLORS.primary + '15' }]}>
-                  <Icon name="bus" size={20} color={COLORS.primary} />
+                <Text style={titleStyle}>Tema</Text>
+                <View style={styles.bentoDetail}>
+                  <Switch
+                    accessibilityLabel="Tema oscuro"
+                    style={{ transform: [{ scale: 0.8 }] }}
+                    value={isDarkMode}
+                    onValueChange={() => {
+                      analytics().logEvent(!isDarkMode ? 'modo_oscuro_activado' : 'modo_claro_activado');
+                      toggleTheme();
+                    }}
+                    trackColor={{ false: '#D1D1D1', true: COLORS.primary }}
+                    thumbColor={isDarkMode ? COLORS.primary : '#f4f3f4'}
+                  />
                 </View>
-                <Text style={[styles.menuText, { color: theme.text }]}>Personalizar El Burrito</Text>
               </View>
-              <Icon name="chevron-right" size={22} color={COLORS.primary} />
-            </TouchableOpacity>
 
+              <TouchableOpacity accessibilityRole="button" style={cardStyle} onPress={() => setModalVisible(true)}>
+                <View style={iconStyle}>
+                  <Icon name="star" size={20} color="#FFD700" />
+                </View>
+                <Text style={titleStyle}>Opinar</Text>
+                <View style={styles.bentoDetail}><Text style={subtitleStyle}>Feedback</Text></View>
+              </TouchableOpacity>
+            </View>
           </Animated.View>
 
-
-        </View>
-
-        <View style={styles.footer}>
-          <TouchableOpacity 
-            style={[styles.logoutButton, { backgroundColor: isDarkMode ? 'rgba(255,82,82,0.05)' : '#FFF5F5' }]} 
-            onPress={handleLogout}
-          >
-            <View style={styles.row}>
+          <View style={styles.footer}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              style={[styles.logoutButton, { backgroundColor: drawerTheme.logout }]}
+              onPress={handleLogout}
+            >
               <View style={[styles.iconCircle, { backgroundColor: 'rgba(255,82,82,0.1)' }]}>
-                <Icon name="logout-variant" size={20} color="#FF5252" />
+                <Icon name="logout-variant" size={20} color={drawerTheme.logoutText} />
               </View>
-              <Text style={styles.logoutText}>Cerrar Sesión</Text>
-            </View>
-          </TouchableOpacity>
+              <Text style={[styles.logoutText, { color: drawerTheme.logoutText }]}>Cerrar Sesión</Text>
+            </TouchableOpacity>
 
-          <Text style={[styles.versionText, { color: theme.subText }]}>{appVersion || 'Cargando...'}</Text>
-        </View>
+            <Text style={[styles.versionText, { color: drawerTheme.subText }]}>{appVersion || 'Cargando...'}</Text>
+          </View>
+        </ScrollView>
       </Animated.View>
 
       {/* MODAL DE FEEDBACK */}
@@ -396,51 +390,32 @@ const styles = StyleSheet.create({
   overlay:         { ...StyleSheet.absoluteFillObject, zIndex: 9999 },
   backdrop:        { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
   drawerContainer: { 
-    width: DRAWER_WIDTH, height: '100%', elevation: 25, 
+    width: DRAWER_WIDTH, height: '100%', elevation: 6,
     borderTopRightRadius: 25, borderBottomRightRadius: 25, 
     overflow: 'hidden', position: 'absolute', left: 0, top: 0, bottom: 0,
   },
-  header:    { height: 160, paddingTop: 40, alignItems: 'center' },
-  brandText: { color: 'white', fontSize: 14, fontFamily: TYPOGRAPHY.primary.bold, opacity: 0.9, letterSpacing: 2, marginTop: 18 },
-  brandSubtext: { color: 'white', fontSize: 11, fontFamily: TYPOGRAPHY.primary.regular, opacity: 0.7, letterSpacing: 1, marginTop: 2 },
-  
-  avatarWrapper:  { alignItems: 'center', marginTop: -45, marginBottom: 10 },
-  avatarShadow: {
-    width: 140, height: 140, borderRadius: 70,
-    borderWidth: 4,
-    elevation: 10,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.3, shadowRadius: 10,
-  },
-  avatarClip: {
-    width: '100%', height: '100%',
-    borderRadius: 50,
-    overflow: 'hidden',      
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#F0F0F0',
-  },
-  avatarPreview: { width: '100%', height: '100%', borderRadius: 70 },
-
-  userInfo:     { alignItems: 'center', marginBottom: 25, paddingHorizontal: 10 },
-  userName:     { fontSize: 22, fontFamily: TYPOGRAPHY.primary.bold, textAlign: 'center' },
-  facultyBadge: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 20, marginTop: 6 },
-  facultyText:  { fontSize: 11, marginLeft: 5, fontFamily: TYPOGRAPHY.primary.bold, letterSpacing: 0.5 },
+  scrollView: { flex: 1 },
+  drawerContent: { flexGrow: 1, paddingHorizontal: 14, paddingTop: 44, paddingBottom: 20 },
+  header: { borderRadius: 20, borderWidth: 1, padding: 14, alignItems: 'center' },
+  brandText: { fontSize: 14, fontFamily: TYPOGRAPHY.primary.bold, letterSpacing: 2, textAlign: 'center' },
+  brandSubtext: { fontSize: 11, fontFamily: TYPOGRAPHY.primary.regular, marginTop: 2, textAlign: 'center' },
+  avatarRing: { width: 110, height: 110, borderRadius: 55, borderWidth: 2, padding: 3, marginVertical: 8 },
+  avatarPreview: { width: '100%', height: '100%', borderRadius: 50 },
+  userName: { fontSize: 20, fontFamily: TYPOGRAPHY.primary.bold, textAlign: 'center', alignSelf: 'stretch' },
+  facultyBadge: { flexDirection: 'row', alignItems: 'center', maxWidth: '100%', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 16, marginTop: 6 },
+  facultyText: { flexShrink: 1, fontSize: 11, marginLeft: 5, fontFamily: TYPOGRAPHY.primary.bold, textAlign: 'center' },
   facultyUnderText: {
     fontSize: 11, marginTop: 4, fontFamily: TYPOGRAPHY.primary.regular,
-    textAlign: 'center', lineHeight: 15, paddingHorizontal: 6,
+    textAlign: 'center', alignSelf: 'stretch',
   },
   
-  content:       { paddingHorizontal: 15, flex: 1, paddingBottom: 10 },
-  bentoRow:      { flexDirection: 'row', justifyContent: 'space-between' },
-  bentoCard:     { flex: 1, borderRadius: 18, padding: 15, elevation: 2, alignItems: 'center', marginHorizontal: 4 },
-  bentoTitle:    { fontFamily: TYPOGRAPHY.primary.bold, fontSize: 13 },
-  bentoSubtitle: { fontFamily: TYPOGRAPHY.primary.semiBold, fontSize: 10 },
-  menuCard:      { borderRadius: 18, paddingHorizontal: 12, paddingVertical: 5, elevation: 2, overflow: 'hidden' },
-  menuItemSpace: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 },
-  row:           { flexDirection: 'row', alignItems: 'center' },
+  grid: { gap: 10, marginTop: 12, marginBottom: 16 },
+  bentoRow: { flexDirection: 'row', gap: 10 },
+  bentoCard: { flex: 1, minWidth: 0, minHeight: 106, borderRadius: 16, borderWidth: 1, padding: 8, alignItems: 'center' },
+  bentoTitle: { alignSelf: 'stretch', marginTop: 4, fontFamily: TYPOGRAPHY.primary.bold, fontSize: 13, textAlign: 'center' },
+  bentoDetail: { minHeight: 32, justifyContent: 'center', alignSelf: 'stretch', alignItems: 'center' },
+  bentoSubtitle: { fontFamily: TYPOGRAPHY.primary.semiBold, fontSize: 11, textAlign: 'center' },
   iconCircle:    { width: 38, height: 38, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
-  menuText:      { marginLeft: 12, fontSize: 15, fontFamily: TYPOGRAPHY.primary.semiBold },
   
   avatarSelectionWrapper: { borderTopWidth: 1, borderTopColor: 'rgba(0,0,0,0.05)' },
   avatarSelectionRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 15, paddingHorizontal: 5 },
@@ -473,15 +448,15 @@ const styles = StyleSheet.create({
 
   // ── Footer: logout + versión ──
   footer: { 
-    paddingHorizontal: 15, paddingBottom: 20, paddingTop: 8,
+    marginTop: 'auto', paddingTop: 8,
     alignItems: 'center',
   },
   logoutButton: { 
     flexDirection: 'row', alignItems: 'center', 
-    padding: 14, borderRadius: 18, 
-    width: '100%', marginBottom: 12,
+    padding: 8, borderRadius: 16,
+    width: '100%', marginBottom: 8,
   },
-  logoutText:   { marginLeft: 12, fontSize: 15, fontFamily: TYPOGRAPHY.primary.semiBold, color: '#FF5252' },
+  logoutText:   { flexShrink: 1, marginLeft: 10, fontSize: 14, fontFamily: TYPOGRAPHY.primary.semiBold },
   versionText:  { fontSize: 11, fontFamily: TYPOGRAPHY.primary.regular },
 
   // Modal de feedback
